@@ -56,6 +56,7 @@ flowchart LR
 - Every input becomes an event. The ingest engine dedups events, checks sender allowlists, and queues them. One worker runs one task at a time.
 - The agent reaches every capability through the MCP host. The reply to the sender is sent by code; messages anywhere else are tool calls.
 - Dev points at LM Studio on the host instead of the bundled Ollama container.
+- Prod can use the host's shared llama.cpp server instead of Ollama: see [Choosing the LLM backend](#choosing-the-llm-backend).
 
 Architecture, the turn lifecycle, trust rules, and decisions are in [.claude/DESIGN.md](.claude/DESIGN.md).
 
@@ -80,12 +81,12 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `.env.example` has every v
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `AI_PROVIDER` | no | `openai` | LLM provider implementation. `openai` covers every OpenAI-compatible server. |
-| `AI_PROVIDER_URL` | yes | — | OpenAI-compatible base URL; `/v1/chat/completions` is appended. |
-| `AI_MODEL` | no | `local-model` | Model name. Must support tool calling (prod: `qwen2.5:7b`). |
-| `AI_API_KEY` | no | — | Bearer token for hosted APIs. |
-| `AI_TEMPERATURE` | no | `0.1` | Keep low; every call is a structured decision. |
-| `AI_MAX_TOKENS` / `AI_TIMEOUT` | no | `2048` / `10m` | Per-completion token cap and HTTP timeout. |
+| `LLM_PROVIDER` | no | `openai` | LLM provider implementation. `openai` covers every OpenAI-compatible server. |
+| `LLM_BASE_URL` | yes | — | OpenAI-compatible base URL including the version (`http://host:port/v1`); `/chat/completions` is appended. |
+| `LLM_MODEL` | yes | — | Model name. Must support tool calling (prod: `qwen2.5:7b`). |
+| `LLM_API_KEY` | no | — | Bearer token for hosted APIs. |
+| `LLM_TEMPERATURE` | no | `0.1` | Keep low; every call is a structured decision. |
+| `LLM_MAX_TOKENS` / `LLM_TIMEOUT` | no | `2048` / `10m` | Per-completion token cap and HTTP timeout. |
 | `AGENT_STRATEGY` | no | `react` | Reasoning strategy: the tool-calling agent loop. |
 | `AGENT_TURN_BUDGET` | no | `2m` | Wall-clock cap per turn, and the only hard bound on one turn's work — tool calls are not counted. |
 | `GREP_BIN` | no | `grep` | Binary behind `memory_grep` / `workspace_grep`, run inside the sandbox; resolved on `PATH` unless given a path. Boot runs a real search with it and refuses to start if the results are wrong, so a variant that lacks `-I` (BusyBox) fails immediately instead of mid-turn. The image additionally asserts at build time that its `grep` is GNU. |
@@ -121,7 +122,7 @@ cd tobee
 cp .env.example .env                       # set DISCORD_TOKEN and/or EMAIL_*; start LM Studio with a tool-capable model
 docker compose up --build                  # prompts and data are bind-mounted; restart to pick up prompt edits
 # or run natively:
-AI_PROVIDER_URL=http://localhost:1234 go run ./cmd/tobee
+LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
 ```
 
 ### Testing & linting
@@ -137,12 +138,23 @@ docker build --target lint .               # same lint stage Jenkins runs
 ### Production build & run
 
 ```bash
-cp .env.prod.example .env.prod             # set DISCORD_TOKEN and a tool-capable AI_MODEL
+cp .env.prod.example .env.prod             # set DISCORD_TOKEN and a tool-capable LLM_MODEL
 sudo mkdir -p /pwspool/software/tobee && sudo chown "$(id -u):$(id -g)" /pwspool/software/tobee
 docker compose -f docker-compose.prod.yml up -d --build   # waits for Ollama health and the model pull
 ```
 
-Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → GPU preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
+#### Choosing the LLM backend
+
+| Backend | Compose file | `LLM_BASE_URL` | Model set by |
+|---|---|---|---|
+| `ollama` (default) | `docker-compose.prod.yml` | `http://ollama:11434/v1` | `LLM_MODEL` |
+| `llamacpp` | `docker-compose.llamacpp.yml` | `http://llm-server:8080/v1` | `LLM_MODEL`, a section in the llama_cpp stack's `models.ini` |
+
+In Jenkins, set `LLM_BACKEND` in the `Jenkinsfile`; it picks the rest. By hand, set `LLM_BASE_URL` and `LLM_MODEL` in `.env.prod` and use the matching compose file, adding `--remove-orphans` when switching so the other backend's containers are removed. The `ollama-models` volume is kept.
+
+On the shared `llm-server`, the model needs at least 12288 tokens of context (`ctx-size`; 16384 recommended) because llama.cpp rejects an oversized prompt with a 400. Use a model that chooses tools well: Qwen2.5 7B answered a greeting in one call where Llama 3.1 8B looped until the turn stalled (D-067). It keeps one model loaded at a time, so tobee's first call after another app used a different model waits for a reload.
+
+Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → backend preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
 
 ### Common operations
 

@@ -14,9 +14,9 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
   - `github.com/joho/godotenv` v1.5.1
   - `github.com/robfig/cron/v3` v3.0.1
 - **Package manager:** Go modules. There is no Makefile, task runner, or external linter config.
-- **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `AI_*` env vars, including `AI_PROVIDER` and `AI_API_KEY` (D-039, D-041).
+- **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-039, D-041).
   - Dev: LM Studio on the host (`docker-compose.yml`, `host.docker.internal:1234`).
-  - Prod: Ollama container with an Nvidia GPU (`docker-compose.prod.yml`). The Jenkinsfile deploys `qwen2.5:7b`.
+  - Prod: Ollama container with an Nvidia GPU (`docker-compose.prod.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-067).
 - **Container images:** build on `golang:1.25-alpine`, run on `alpine:3.20`.
 - **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain.
 
@@ -57,10 +57,10 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
 go mod download
 
 # Configure (dev)
-cp .env.example .env            # set DISCORD_TOKEN and/or EMAIL_*; point AI_PROVIDER_URL at LM Studio
+cp .env.example .env            # set DISCORD_TOKEN and/or EMAIL_*; point LLM_BASE_URL at LM Studio
 
 # Run natively (godotenv reads ./.env). Outside Docker, use a host URL:
-AI_PROVIDER_URL=http://localhost:1234 go run ./cmd/tobee
+LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
 
 # Run in Docker (dev: prompts and data bind-mounted, LLM on host)
 docker compose up --build
@@ -173,6 +173,7 @@ docker compose -f docker-compose.prod.yml logs -f tobee
   - the `<servers>` / `<context>` scaffolding in `context.go`
   - the workspace area list appended to its instructions
 - Prompts are baked into the prod image (a rebuild ships changes). Dev compose bind-mounts them (a restart picks up changes).
+- LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-068).
 - `.env` is the config surface. New variables go in `.env.example` with a one-line comment and are read in `cmd/tobee/main.go`. Anything the prod deploy needs also goes in `.env.prod.example` and the `Jenkinsfile`'s rendered env file.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-049).
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
@@ -186,7 +187,7 @@ docker compose -f docker-compose.prod.yml logs -f tobee
 
 ### Documentation
 
-- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-067**.
+- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-069**.
 - Routine code changes don't need doc edits. Update docs when shape, contracts, or config change.
 
 ### Working with the user

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/runyanjake/tobee/internal/llm"
@@ -21,7 +22,7 @@ const DefaultTemperature = 0.1
 
 // Zero values mean defaults; Temperature is a pointer so 0 is expressible.
 type Options struct {
-	BaseURL     string // /v1/chat/completions is appended
+	BaseURL     string // includes the version, e.g. http://host/v1; /chat/completions is appended
 	Model       string
 	APIKey      string // sent as a bearer token when set
 	Temperature *float64
@@ -42,7 +43,7 @@ var _ llm.Model = (*Provider)(nil)
 
 func New(o Options) *Provider {
 	p := &Provider{
-		baseURL:     o.BaseURL,
+		baseURL:     strings.TrimRight(o.BaseURL, "/"),
 		model:       o.Model,
 		apiKey:      o.APIKey,
 		temperature: DefaultTemperature,
@@ -160,7 +161,7 @@ func (p *Provider) post(ctx context.Context, req chatRequest) (*chatResponse, er
 	if err != nil {
 		return nil, fmt.Errorf("openai: marshal request: %w", err)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/v1/chat/completions", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("openai: new request: %w", err)
 	}

@@ -52,7 +52,7 @@ func main() {
 	promptsDir := envOr("PROMPTS_DIR", "prompts")
 
 	// --- Model (D-039, D-041) ----------------------------------------------
-	model := newModel(envOr("AI_PROVIDER", "openai"))
+	model := newModel(envOr("LLM_PROVIDER", "openai"))
 
 	// --- Storage ------------------------------------------------------------
 	memFS, err := sandboxfs.NewFS(dataDir+"/memory", 64*1024)
@@ -239,24 +239,24 @@ func main() {
 	host.Close()
 }
 
-// newModel builds the AI_PROVIDER backend; wire quirks stay inside it (D-041).
+// newModel builds the LLM_PROVIDER backend; wire quirks stay inside it (D-041).
 func newModel(name string) llm.Model {
 	switch name {
 	case "openai":
-		temp := mustFloat("AI_TEMPERATURE", openai.DefaultTemperature)
-		url, modelName := mustEnv("AI_PROVIDER_URL"), envOr("AI_MODEL", "local-model")
+		temp := mustFloat("LLM_TEMPERATURE", openai.DefaultTemperature)
+		url, modelName := mustEnv("LLM_BASE_URL"), mustEnv("LLM_MODEL")
 		slog.Info("llm: configured", "provider", name, "url", url, "model", modelName,
-			"temperature", temp, "api_key", os.Getenv("AI_API_KEY") != "")
+			"temperature", temp, "api_key", os.Getenv("LLM_API_KEY") != "")
 		return openai.New(openai.Options{
 			BaseURL:     url,
 			Model:       modelName,
-			APIKey:      os.Getenv("AI_API_KEY"),
+			APIKey:      os.Getenv("LLM_API_KEY"),
 			Temperature: &temp,
-			MaxTokens:   mustInt("AI_MAX_TOKENS", 2048),
-			Timeout:     mustDuration("AI_TIMEOUT", 10*time.Minute),
+			MaxTokens:   mustInt("LLM_MAX_TOKENS", 2048),
+			Timeout:     mustDuration("LLM_TIMEOUT", 10*time.Minute),
 		})
 	default:
-		fatal("AI_PROVIDER: unknown provider", fmt.Errorf("%q (known: openai)", name))
+		fatal("LLM_PROVIDER: unknown provider", fmt.Errorf("%q (known: openai)", name))
 		return nil
 	}
 }

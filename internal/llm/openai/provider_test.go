@@ -25,11 +25,14 @@ func server(t *testing.T, body string) (*Provider, *map[string]any) {
 	t.Helper()
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	return New(Options{BaseURL: srv.URL, Model: "m"}), &got
+	return New(Options{BaseURL: srv.URL + "/v1/", Model: "m"}), &got
 }
 
 func content(s string) string {

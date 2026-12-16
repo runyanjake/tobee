@@ -25,6 +25,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-10-07 | (working tree) | A name match in memory search carries the file's opening lines again, after "what is in my shopping list?" returned the bare URI and the model looped on `memory_grep` four ways before answering from history; an artifact repeating `spoken` or verbatim output is dropped, after the same reply printed the list twice; and `status_summary` stopped being verbatim, after its stray calls ended unrelated answers with tobee's own message counts (D-064). |
 | 2026-10-07 | (working tree) | The `schedule` MCP server renamed to `reminders`, after "list all my reminders" spent six steps in status tools and answered with an operator report: nothing the model could see was called a reminder. The reminders and status prompts were rewritten — one had been discouraging the list tool, the other still promised D-064's removed verbatim rendering — and lessons are deduped so a recurring failure stops evicting distinct ones (D-065). |
 | 2026-10-07 | (working tree) | A pass over the decision log and the lessons file. Two copyable specimens removed from prompts — the reflect prompt's own example had been copied into `lessons.md` seven times, and the turn directive carried a specimen reminder — and reflection is now told to write nothing about repeating or varying calls, which is what the harness enforces and what the pinned lessons had been contradicting. Three active decision rows retired or corrected: D-001 and the D-027 stub removed as restatements, D-056 trimmed to what survived D-061, D-030's cost and D-060's tool name brought up to date (D-066). |
+| 2026-12-16 | (working tree) | `LLM_BACKEND` in the `Jenkinsfile` chooses between bundled Ollama and the host's shared llama.cpp server, which gets its own compose file (D-067). `AI_*` variables renamed to `LLM_*`, with `/v1` in the base URL and the model required (D-068). |
 
 ## Major Refactors & Migrations
 
@@ -140,9 +141,9 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 
 ### Config and deploy drift
 
-- The reflection pass has no budget of its own: it uses the model's own `AI_TIMEOUT` and the root context, so a slow model delays the idle sweep.
+- The reflection pass has no budget of its own: it uses the model's own `LLM_TIMEOUT` and the root context, so a slow model delays the idle sweep.
 - `Dockerfile` has no `USER` directive (runs as root).
-- `Jenkinsfile` doesn't set `AI_TEMPERATURE`, `AI_API_KEY`, or any email or MCP variables; the defaults apply.
+- `Jenkinsfile` doesn't set `LLM_TEMPERATURE`, `LLM_API_KEY`, or any email or MCP variables; the defaults apply.
 
 ### Dead code
 

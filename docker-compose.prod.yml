@@ -1,6 +1,6 @@
 # Production deployment for the Linux server with an Nvidia GPU.
 #
-#   cp .env.prod.example .env.prod   # fill in DISCORD_TOKEN, pick AI_MODEL
+#   cp .env.prod.example .env.prod   # fill in DISCORD_TOKEN, pick LLM_MODEL
 #   docker compose -f docker-compose.prod.yml up -d --build
 #
 # Requires the host to have the Nvidia driver + nvidia-container-toolkit
@@ -50,7 +50,7 @@ services:
         required: false
     environment:
       - OLLAMA_HOST=ollama:11434
-    entrypoint: ["/bin/sh", "-c", "ollama pull \"$${AI_MODEL}\""]
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$${LLM_MODEL}\""]
     restart: "no"
 
   tobee:
