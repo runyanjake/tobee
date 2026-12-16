@@ -5,7 +5,7 @@ pipeline {
     // Which LLM server to deploy against: 'ollama' (bundled GPU sidecar) or
     // 'llamacpp' (the host's shared llm-server on the `ai` network). The
     // "Select backend" stage derives COMPOSE_FILE, LLM_BASE_URL and LLM_MODEL.
-    LLM_BACKEND   = 'ollama'
+    LLM_BACKEND = 'llamacpp'
 
     // Secret. Set in Jenkins as a "Secret text" credential.
     DISCORD_TOKEN = credentials('tobee-discord-token')
@@ -45,7 +45,7 @@ pipeline {
         script {
           switch (env.LLM_BACKEND) {
             case 'ollama':
-              env.COMPOSE_FILE    = 'docker-compose.prod.yml'
+              env.COMPOSE_FILE    = 'docker-compose.ollama.yml'
               env.LLM_BASE_URL    = 'http://ollama:11434/v1'
               // Any instruction-tuned Ollama model; output is schema-constrained
               // (see .claude/DESIGN.md D-041).

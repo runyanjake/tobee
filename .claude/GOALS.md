@@ -36,7 +36,7 @@
 
 ## Operational Environment
 
-- **Prod:** one Ubuntu host with an Nvidia GPU, deployed by Jenkins via `docker-compose.prod.yml`:
+- **Prod:** one Ubuntu host with an Nvidia GPU, deployed by Jenkins via `docker-compose.ollama.yml`:
   - containers: `ollama`, a one-shot `ollama-pull`, and `tobee`
   - tobee runs inside its own Alpine image (`build: .`), so the host's userland is not what the process sees — the grep that backs search is the image's, not Ubuntu's (D-061)
   - memory and jobs persist at the host path `/pwspool/software/tobee` (mounted at `/app/data`)

@@ -16,7 +16,7 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
 - **Package manager:** Go modules. There is no Makefile, task runner, or external linter config.
 - **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-039, D-041).
   - Dev: LM Studio on the host (`docker-compose.yml`, `host.docker.internal:1234`).
-  - Prod: Ollama container with an Nvidia GPU (`docker-compose.prod.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-067).
+  - Prod: Ollama container with an Nvidia GPU (`docker-compose.ollama.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-067).
 - **Container images:** build on `golang:1.25-alpine`, run on `alpine:3.20`.
 - **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain.
 
@@ -85,8 +85,8 @@ docker build --target test .    # CI test stage: go test ./... against the image
 
 # Prod (Linux + Nvidia GPU)
 cp .env.prod.example .env.prod
-docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml logs -f tobee
+docker compose -f docker-compose.ollama.yml up -d --build
+docker compose -f docker-compose.ollama.yml logs -f tobee
 ```
 
 ## Agent Guidelines & Guardrails

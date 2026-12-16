@@ -140,14 +140,14 @@ docker build --target lint .               # same lint stage Jenkins runs
 ```bash
 cp .env.prod.example .env.prod             # set DISCORD_TOKEN and a tool-capable LLM_MODEL
 sudo mkdir -p /pwspool/software/tobee && sudo chown "$(id -u):$(id -g)" /pwspool/software/tobee
-docker compose -f docker-compose.prod.yml up -d --build   # waits for Ollama health and the model pull
+docker compose -f docker-compose.ollama.yml up -d --build   # waits for Ollama health and the model pull
 ```
 
 #### Choosing the LLM backend
 
 | Backend | Compose file | `LLM_BASE_URL` | Model set by |
 |---|---|---|---|
-| `ollama` (default) | `docker-compose.prod.yml` | `http://ollama:11434/v1` | `LLM_MODEL` |
+| `ollama` (default) | `docker-compose.ollama.yml` | `http://ollama:11434/v1` | `LLM_MODEL` |
 | `llamacpp` | `docker-compose.llamacpp.yml` | `http://llm-server:8080/v1` | `LLM_MODEL`, a section in the llama_cpp stack's `models.ini` |
 
 In Jenkins, set `LLM_BACKEND` in the `Jenkinsfile`; it picks the rest. By hand, set `LLM_BASE_URL` and `LLM_MODEL` in `.env.prod` and use the matching compose file, adding `--remove-orphans` when switching so the other backend's containers are removed. The `ollama-models` volume is kept.
@@ -160,25 +160,25 @@ Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → back
 
 ```bash
 # Tail logs (dev: docker compose logs -f tobee)
-docker compose -f docker-compose.prod.yml logs -f tobee
+docker compose -f docker-compose.ollama.yml logs -f tobee
 
 # Confirm boot: both lines must appear
-docker compose -f docker-compose.prod.yml logs tobee | grep -E "tobee is running|discord: connected"
+docker compose -f docker-compose.ollama.yml logs tobee | grep -E "tobee is running|discord: connected"
 
 # See which MCP servers connected and how many tools the model has
-docker compose -f docker-compose.prod.yml logs tobee | grep -E "mcphost: (connected|catalog ready)"
+docker compose -f docker-compose.ollama.yml logs tobee | grep -E "mcphost: (connected|catalog ready)"
 
 # Follow one category of the reasoning chain (input | thinking | action | output | llm | system)
-docker compose -f docker-compose.prod.yml logs -f tobee | grep "cat=thinking"
+docker compose -f docker-compose.ollama.yml logs -f tobee | grep "cat=thinking"
 
 # Replay one turn end to end (task id from any of its lines)
-docker compose -f docker-compose.prod.yml logs tobee | grep "task=t-1a2b3c4d"
+docker compose -f docker-compose.ollama.yml logs tobee | grep "task=t-1a2b3c4d"
 
 # With LOG_FORMAT=json
-docker compose -f docker-compose.prod.yml logs --no-log-prefix tobee | jq -c 'select(.cat=="action")'
+docker compose -f docker-compose.ollama.yml logs --no-log-prefix tobee | jq -c 'select(.cat=="action")'
 
 # Find protocol violations and failing sources
-docker compose -f docker-compose.prod.yml logs tobee | grep -E "PROTOCOL VIOLATION|ingest: source stopped"
+docker compose -f docker-compose.ollama.yml logs tobee | grep -E "PROTOCOL VIOLATION|ingest: source stopped"
 
 # Inspect queued and parked tasks, memory, and scheduled jobs on the prod host
 ls /pwspool/software/tobee/tasks/pending /pwspool/software/tobee/tasks/parked
@@ -186,11 +186,11 @@ ls -R /pwspool/software/tobee/memory
 cat /pwspool/software/tobee/scheduler/jobs/*.json
 
 # Check which models Ollama has pulled
-docker compose -f docker-compose.prod.yml exec ollama ollama list
+docker compose -f docker-compose.ollama.yml exec ollama ollama list
 
 # Restart after prompt or config changes (prod prompts are baked in: rebuild)
-docker compose -f docker-compose.prod.yml up -d --build tobee
+docker compose -f docker-compose.ollama.yml up -d --build tobee
 
 # Stop (named volumes and data persist)
-docker compose -f docker-compose.prod.yml down
+docker compose -f docker-compose.ollama.yml down
 ```
