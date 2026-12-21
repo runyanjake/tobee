@@ -1,0 +1,28 @@
+# Production deployment of the settings web app, next to the agent
+# (docker-compose.ollama.yml or docker-compose.llamacpp.yml at the repo root).
+# Its own project name, so deploying one never tears down the other.
+#
+#   cp web/.env.example web/.env.web   # then edit
+#   docker compose -f web/docker-compose.yml up -d --build
+#
+# The agent's data directory is mounted here too: the web app writes users and
+# settings to data/tobee.db, and the agent re-reads a user's settings on their
+# next message when the settings version has moved (D-055, D-056).
+name: tobee-web
+
+services:
+  tobee-web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    env_file:
+      - path: .env.web
+        required: false
+    ports:
+      # Bound to localhost: put a TLS-terminating reverse proxy in front and set
+      # WEB_SECURE_COOKIE=true. Override WEB_BIND to expose it elsewhere.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    volumes:
+      # Same host directory as the agent's compose files.
+      - /pwspool/software/tobee:/app/data
+    restart: unless-stopped

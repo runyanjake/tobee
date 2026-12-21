@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/runyanjake/tobee/internal/event"
-	"github.com/runyanjake/tobee/internal/identity"
 )
 
 // Emit is safe to call from any goroutine.
@@ -43,7 +42,7 @@ const dedupSize = 1024
 
 type Engine struct {
 	sink   Sink
-	people *identity.Directory // nil: every account is its own person
+	people func(connector, account string) string // nil: every account is its own person
 
 	mu      sync.Mutex
 	ctx     context.Context // nil until Start
@@ -67,8 +66,9 @@ type running struct {
 	lastAt   time.Time
 }
 
-// SetIdentities links accounts to people; call it before Start.
-func (e *Engine) SetIdentities(d *identity.Directory) {
+// SetIdentities sets how an account resolves to its person (a user ID,
+// D-051); call it before Start.
+func (e *Engine) SetIdentities(d func(connector, account string) string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.people = d
@@ -203,7 +203,11 @@ func (e *Engine) admit(r *running, ev event.Event) {
 		ev.Received = time.Now()
 	}
 	if ev.Actor.ID != "" && ev.Actor.Person == "" {
-		ev.Actor.Person = e.people.Person(ev.Origin.Connector, ev.Actor.ID)
+		if e.people != nil {
+			ev.Actor.Person = e.people(ev.Origin.Connector, ev.Actor.ID)
+		} else {
+			ev.Actor.Person = strings.ToLower(ev.Origin.Connector) + ":" + strings.ToLower(strings.TrimSpace(ev.Actor.ID))
+		}
 	}
 
 	e.mu.Lock()

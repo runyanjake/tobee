@@ -90,8 +90,9 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `.env.example` has every v
 | `AGENT_STRATEGY` | no | `react` | Reasoning strategy: the tool-calling agent loop. |
 | `AGENT_TURN_BUDGET` | no | `2m` | Wall-clock cap per turn, and the only hard bound on one turn's work — tool calls are not counted. |
 | `GREP_BIN` | no | `grep` | Binary behind `memory_grep` / `workspace_grep`, run inside the sandbox; resolved on `PATH` unless given a path. Boot runs a real search with it and refuses to start if the results are wrong, so a variant that lacks `-I` (BusyBox) fails immediately instead of mid-turn. The image additionally asserts at build time that its `grep` is GNU. |
-| `TZ` | no | UTC | IANA zone the instance thinks in — reminders, `<context>`, status reports, logs. A container has no zone, so leaving this unset means UTC. |
-| `IDENTITY_<NAME>` | no | — | Links one person's accounts, e.g. `discord:2643…,email:me@example.com`, so sessions and memory follow them across connectors. |
+| `TZ` | no | UTC | IANA zone the instance thinks in — reminders, status reports, logs, and the default for new users. A user's own `<context>` uses their time zone setting. A container has no zone, so leaving this unset means UTC. |
+| `DB_PATH` | no | `DATA_DIR/tobee.db` | SQLite database of users, linked accounts and settings. Shared with the web app. |
+| `IDENTITY_<NAME>` | no | — | Legacy. Each entry, e.g. `discord:2643…,email:me@example.com`, is imported once at boot as a user (memory folder and session included); remove it afterwards and manage users in the web app. |
 | `AGENT_REFLECT` | no | `true` | When a conversation with failures ends, draw up to 3 lessons from it into `memory://user/.tobee/lessons.md`, which is pinned into every prompt. One extra model call per such conversation. |
 | `SESSION_IDLE_TIMEOUT` | no | `10m` | Inactivity before a conversation is saved to memory and a new one starts. |
 | `DISCORD_TOKEN` | one connector | — | Enables the Discord connector. |
@@ -155,6 +156,23 @@ In Jenkins, set `LLM_BACKEND` in the `Jenkinsfile`; it picks the rest. By hand, 
 On the shared `llm-server`, the model needs at least 12288 tokens of context (`ctx-size`; 16384 recommended) because llama.cpp rejects an oversized prompt with a 400. Use a model that chooses tools well: Qwen2.5 7B answered a greeting in one call where Llama 3.1 8B looped until the turn stalled (D-049). It keeps one model loaded at a time, so tobee's first call after another app used a different model waits for a reload.
 
 Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → backend preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
+
+### Users and the settings web app
+
+Users, their linked Discord/email accounts and their settings (display name, time zone, locale, role, status, feature flags) live in `data/tobee.db`. The settings web app in `web/` is its own service: people sign in there to change their settings, and owners create, edit, link and delete users. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
+
+```bash
+# First owner, from the agent's container (or `go run ./cmd/tobee user …` locally)
+docker compose -f docker-compose.ollama.yml exec -T tobee sh -c "echo 'a long password' | ./tobee user create jake -role owner -password-stdin"
+docker compose -f docker-compose.ollama.yml exec tobee ./tobee user link jake discord 264301820258680834
+
+# Web app: dev (with the agent) and prod (its own compose project)
+docker compose up --build                                  # http://localhost:8080
+cp web/.env.example web/.env.web
+docker compose -f web/docker-compose.yml up -d --build     # 127.0.0.1:${WEB_PORT:-8080}; put HTTPS in front
+```
+
+Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential and publishes on host port 8085 by default.
 
 ### Common operations
 

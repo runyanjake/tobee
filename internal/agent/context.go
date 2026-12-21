@@ -34,7 +34,8 @@ func (b *ContextBuilder) now() time.Time {
 
 // ComposeSystem renders pinned resources (D-024), <servers> (D-015), then the
 // per-turn <context>. Stable parts come first for prefix caching (D-010).
-func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event) string {
+// loc is the user's time zone (D-055); nil means the instance zone.
+func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event, loc *time.Location) string {
 	var sb strings.Builder
 
 	if b.Host != nil {
@@ -56,6 +57,9 @@ func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event) stri
 	// The zone is stamped too: a user saying "4:40pm" means local wall clock,
 	// and the model can't convert that without knowing the offset it is in.
 	now := b.now()
+	if loc != nil {
+		now = now.In(loc)
+	}
 	fmt.Fprintf(&sb, "<context>now=%s (%s) tz=%s",
 		now.Format(time.RFC3339), now.Format("Monday, 2 January 2006 3:04pm MST"), now.Location())
 	fmt.Fprintf(&sb, " source=%s kind=%s", ev.Source, ev.Kind)

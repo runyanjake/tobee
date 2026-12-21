@@ -1,0 +1,149 @@
+// Pipeline for tobee-web, the settings web app. Configure it as its own
+// Jenkins job with Script Path `web/Jenkinsfile`; the agent keeps the root
+// Jenkinsfile. The two deploy as separate compose projects, so neither
+// pipeline's teardown touches the other service.
+pipeline {
+  agent any
+
+  environment {
+    COMPOSE_FILE = 'web/docker-compose.yml'
+
+    // Discord webhook for post-build notifications (Secret text credential).
+    DISCORD_WEBHOOK = credentials('discord-pws-builds-channel-webhook')
+
+    // Default zone for new users (D-055).
+    TZ = 'America/Los_Angeles'
+    // Host port the app is published on. It binds to 127.0.0.1: a reverse
+    // proxy terminates TLS in front of it.
+    WEB_PORT = '8085'
+    // The proxy serves HTTPS, so the sign-in cookie is Secure.
+    WEB_SECURE_COOKIE = 'true'
+    LOG_LEVEL = 'info'
+  }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    timeout(time: 15, unit: 'MINUTES')
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Lint') {
+      steps {
+        // Build context, not a bind mount: works with a containerized Jenkins
+        // talking to the host daemon (same as the agent's pipeline).
+        sh 'docker build -f web/Dockerfile --target lint -t tobee-web-lint .'
+      }
+    }
+
+    stage('Test') {
+      steps {
+        sh 'docker build -f web/Dockerfile --target test -t tobee-web-test .'
+      }
+    }
+
+    stage('Configure') {
+      steps {
+        sh '''
+          set -eu
+          umask 077
+          cat > web/.env.web <<EOF
+WEB_ADDR=:8080
+WEB_SECURE_COOKIE=${WEB_SECURE_COOKIE}
+DATA_DIR=data
+TZ=${TZ}
+LOG_LEVEL=${LOG_LEVEL}
+EOF
+          docker compose -f "$COMPOSE_FILE" config -q
+        '''
+      }
+    }
+
+    stage('Teardown') {
+      steps {
+        // The data directory is a bind mount and is never removed here.
+        sh 'docker compose -f "$COMPOSE_FILE" down --remove-orphans'
+      }
+    }
+
+    stage('Build & Deploy') {
+      steps {
+        sh 'docker compose -f "$COMPOSE_FILE" up -d --build'
+      }
+    }
+
+    stage('Health Check') {
+      steps {
+        // The image's HEALTHCHECK calls /healthz, which answers once the
+        // database is readable. Wait for Docker to report it healthy, then
+        // check the sign-in page renders.
+        sh '''
+          set -eu
+          cid="$(docker compose -f "$COMPOSE_FILE" ps -q tobee-web)"
+          [ -n "$cid" ] || { echo "tobee-web container not found" >&2; exit 1; }
+          deadline=$(( $(date +%s) + 90 ))
+          while :; do
+            health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid")"
+            [ "$health" = "healthy" ] && { echo "tobee-web healthy"; break; }
+            st="$(docker inspect -f '{{.State.Status}}' "$cid")"
+            case "$st" in
+              exited|dead) echo "tobee-web exited" >&2; docker logs --tail=50 "$cid" >&2; exit 1 ;;
+            esac
+            [ "$(date +%s)" -ge "$deadline" ] && { echo "timed out (health=$health)" >&2; docker logs --tail=50 "$cid" >&2; exit 1; }
+            sleep 3
+          done
+          docker exec "$cid" wget -qO- http://127.0.0.1:8080/login | grep -q "Sign in" \
+            || { echo "sign-in page not served" >&2; exit 1; }
+          echo "smoke test passed"
+        '''
+      }
+    }
+  }
+
+  post {
+    always {
+      script {
+        def result = currentBuild.currentResult
+        def emoji = result == 'SUCCESS' ? ':green_circle:' :
+                    result == 'FAILURE' ? ':red_circle:' : ':yellow_circle:'
+        def branch = env.BRANCH_NAME ?: env.GIT_BRANCH ?: 'Main/Manual'
+        def duration = currentBuild.durationString
+            .replace(' and no weeks', '')
+            .replace(' and counting', '')
+        def commits = currentBuild.changeSets.collectMany { set ->
+          set.items.collect { "> ${it.msg} (by *${it.author.fullName}*)" }
+        }
+        def commitText = commits ? commits.join('\n') : 'No recent changes detected.'
+
+        def discordDescription = """**Status:** ${emoji} ${result}
+**Branch:** `${branch}`
+**Duration:** :stopwatch: ${duration}
+
+**Commits:**
+${commitText}"""
+
+        discordSend(
+          webhookURL: env.DISCORD_WEBHOOK,
+          title: "📦 Build Alert: ${env.JOB_NAME} [Build #${env.BUILD_NUMBER}]",
+          link: "${env.BUILD_URL}",
+          result: "${currentBuild.currentResult}",
+          description: discordDescription
+        )
+      }
+    }
+    failure {
+      sh 'docker compose -f "$COMPOSE_FILE" ps || true'
+      sh 'docker compose -f "$COMPOSE_FILE" logs --tail=200 || true'
+    }
+    cleanup {
+      // The rendered env file never outlives the build.
+      sh 'rm -f web/.env.web'
+    }
+  }
+}

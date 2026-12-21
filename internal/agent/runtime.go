@@ -12,8 +12,10 @@ import (
 	"github.com/runyanjake/tobee/internal/llm"
 	"github.com/runyanjake/tobee/internal/scope"
 	"github.com/runyanjake/tobee/internal/session"
+	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/taskqueue"
 	"github.com/runyanjake/tobee/internal/telemetry"
+	"github.com/runyanjake/tobee/internal/users"
 )
 
 // Progress reactions on the inbound message; a successful turn clears them.
@@ -35,7 +37,8 @@ type Runtime struct {
 	ctxb     *ContextBuilder
 	out      *delivery.Router
 	strategy Strategy
-	sessions *session.Store // nil: no history between turns
+	sessions *session.Store   // nil: no history between turns
+	users    *users.Directory // nil: no per-user settings
 	cfg      Config
 }
 
@@ -49,6 +52,12 @@ func NewRuntime(queue *taskqueue.Queue, ctxb *ContextBuilder, out *delivery.Rout
 // WithSessions gives each person's turns the recent conversation (D-028).
 func (r *Runtime) WithSessions(s *session.Store) *Runtime {
 	r.sessions = s
+	return r
+}
+
+// WithUsers checks each turn's user and applies their settings (D-055).
+func (r *Runtime) WithUsers(d *users.Directory) *Runtime {
+	r.users = d
 	return r
 }
 
@@ -89,11 +98,17 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 	}
 	telemetry.Log(ctx, slog.LevelInfo, telemetry.Input, "agent: input", inputAttrs...)
 
+	loc, ok := r.admit(ctx, ev)
+	if !ok {
+		r.queue.Done(task)
+		return
+	}
+
 	turn := &Turn{
 		Ctx:          ctx,
 		Task:         task,
 		Event:        ev,
-		Conversation: NewConversation(r.ctxb.ComposeSystem(ctx, ev), r.history(ev)),
+		Conversation: NewConversation(r.ctxb.ComposeSystem(ctx, ev, loc), r.history(ev)),
 		out:          r.out,
 	}
 	turn.React(reactReceived)
@@ -108,6 +123,24 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 	r.deliver(turn)
 	r.record(turn)
 	r.queue.Done(task)
+}
+
+// admit is the per-input user check: it refreshes the user's settings if
+// they changed since last read (one version read otherwise) and refuses a
+// disabled user. It returns the zone the turn's times are read in.
+func (r *Runtime) admit(ctx context.Context, ev event.Event) (*time.Location, bool) {
+	if r.users == nil {
+		return nil, true
+	}
+	u, ok := r.users.Current(ctx, ev.Actor.Person)
+	if !ok {
+		return nil, true // an unlinked account: instance defaults
+	}
+	if u.Status != store.StatusActive {
+		telemetry.Logger(ctx).Warn("authz: denied", "user", u.ID, "reason", "disabled")
+		return nil, false
+	}
+	return users.Location(u, time.Local), true
 }
 
 func (r *Runtime) history(ev event.Event) []llm.Message {

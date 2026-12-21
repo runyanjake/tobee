@@ -27,6 +27,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-10-07 | (working tree) | A pass over the decision log and the lessons file. Two copyable specimens removed from prompts — the reflect prompt's own example had been copied into `lessons.md` seven times, and the turn directive carried a specimen reminder — and reflection is now told to write nothing about repeating or varying calls, which is what the harness enforces and what the pinned lessons had been contradicting. Three active decision rows retired or corrected: old D-001 and the old D-027 stub removed as restatements, D-038 trimmed to what survived D-043, D-014's cost and D-042's tool name brought up to date (D-048). |
 | 2026-12-16 | (working tree) | `LLM_BACKEND` in the `Jenkinsfile` chooses between bundled Ollama and the host's shared llama.cpp server, each with its own compose file; `docker-compose.prod.yml` became `docker-compose.ollama.yml` (D-049). `AI_*` variables renamed to `LLM_*`, with `/v1` in the base URL and the model required (D-050). |
 | 2026-12-20 | (working tree) | Chat management pass (D-060): per-person session locks so archiving can't delete a newer session's file; reflection moved off the turn path to the sweep; live sessions archive their oldest exchanges into one transcript, continuing in a new file only at the 64 KiB cap (a long session used to fail to archive forever); all budgets derived from `LLM_CONTEXT_TOKENS` and measured with `llm.Size`, with `prompt_bytes` logged; the `<outcome>` user message dropped in favour of the delivered reply; the strategy marks its closing call unrecorded; tool results clipped on a rune boundary. |
+| 2026-12-21 | PWS-109 | User management and the settings web app. SQLite user store (`internal/store`, D-052 in part); ingest resolves accounts to user IDs and linked users' memory and sessions move to `users/<id>` (D-051 in part); `IDENTITY_<NAME>` entries imported once; per-user time zone in `<context>` (D-055); `users.Service` and `tobee user` (D-056); settings versioning, checked on every turn, which also drops disabled users (D-061); `tobee-web` as its own service in `web/` with its own Dockerfile, compose file and Jenkinsfile (D-062). |
 
 ## Major Refactors & Migrations
 
@@ -109,6 +110,12 @@ The decision list was renumbered on 2026-12-20. [DECISIONS.md](DECISIONS.md#old-
 - **Logs hold user content.** INFO records carry messages, tool results, and replies up to `LOG_CONTENT_LIMIT` bytes each. Anyone with log access can read them.
 - **Reasoning capture depends on the server.** Only servers that return `reasoning_content` or `reasoning` separately are captured as `agent: reasoning`; a model that writes `<think>` inside its content shows up as `agent: model text`.
 - **No container health endpoint.** Prod health is inferred from container state and boot log lines.
+
+- **Unlinked accounts still get answered.** Ingest resolves linked accounts to users, but an account nobody linked is still its own person with instance defaults; refusing it is D-053's admission check. Until then the connector allowlists (`DISCORD_ALLOWED_USERS`, `EMAIL_ALLOWED`) are the gate.
+- **Only an owner can link accounts.** There is no verification that a Discord ID or address belongs to the person claiming it, so members can't link their own (D-062).
+- **Reminders are still keyed by connector account and formatted in `TZ`.** D-055 reaches `<context>` only; the job store moves with D-051/D-052.
+- **Parked questions from before the identity import** carry the old `person:<name>` key and can only be resumed by an explicit reply or in the same channel; they expire within 24h.
+- **The web app has no sign-in rate limit.** Failed sign-ins are logged (`web: sign-in failed`) but not throttled; put it behind a proxy that limits, or add it with D-053's rate limiting.
 
 ## Technical Debt
 

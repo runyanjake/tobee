@@ -36,7 +36,7 @@ func TestComposeSystemStampsTheClock(t *testing.T) {
 		Now:  func() time.Time { return fixed },
 	}
 
-	got := b.ComposeSystem(context.Background(), discordEvent())
+	got := b.ComposeSystem(context.Background(), discordEvent(), nil)
 
 	for _, want := range []string{
 		"now=2026-07-19T14:30:00Z",
@@ -55,7 +55,7 @@ func TestComposeSystemStampsTheClock(t *testing.T) {
 
 func TestComposeSystemDefaultsToRealClock(t *testing.T) {
 	b := &ContextBuilder{}
-	got := b.ComposeSystem(context.Background(), discordEvent())
+	got := b.ComposeSystem(context.Background(), discordEvent(), nil)
 
 	if !strings.Contains(got, "now="+time.Now().Format("2006-01-02")) {
 		t.Fatalf("ComposeSystem() did not stamp today's date:\n%s", got)
@@ -65,7 +65,7 @@ func TestComposeSystemDefaultsToRealClock(t *testing.T) {
 func TestComposeSystemMarksMissingUser(t *testing.T) {
 	ev := discordEvent()
 	ev.Actor = event.Actor{}
-	got := (&ContextBuilder{}).ComposeSystem(context.Background(), ev)
+	got := (&ContextBuilder{}).ComposeSystem(context.Background(), ev, nil)
 	if !strings.Contains(got, "user=none") {
 		t.Fatalf("ComposeSystem() did not flag the missing user:\n%s", got)
 	}
@@ -81,7 +81,7 @@ func TestComposeSystemServers(t *testing.T) {
 			{Name: "weather", Trusted: false, Tools: []string{"weather_forecast"}},
 		},
 	}}
-	got := b.ComposeSystem(context.Background(), discordEvent())
+	got := b.ComposeSystem(context.Background(), discordEvent(), nil)
 
 	for _, want := range []string{
 		"<servers>",

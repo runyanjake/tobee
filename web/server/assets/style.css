@@ -1,0 +1,27 @@
+:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fafafa; --card: #fff; --muted: #6b6b70; --line: #ddd; --accent: #8a5a2b; --danger: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #161618; --card: #202023; --muted: #9a9aa0; --line: #333; --accent: #d9a066; --danger: #ff6b60; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+header { display: flex; align-items: center; justify-content: space-between; padding: .75rem 1.5rem; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; font-size: 1.2rem; color: var(--accent); text-decoration: none; }
+nav { display: flex; gap: 1rem; align-items: center; }
+nav a { color: var(--fg); }
+main { max-width: 52rem; margin: 0 auto; padding: 1.5rem; }
+h1 small { color: var(--muted); font-weight: 400; font-size: .6em; margin-left: .5rem; }
+h2 { margin-top: 2rem; font-size: 1.1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; display: grid; gap: .75rem; }
+.card.narrow { max-width: 22rem; }
+.card.row { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: .75rem; }
+label { display: grid; gap: .25rem; font-weight: 500; }
+input, select { font: inherit; padding: .4rem .5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+button { font: inherit; padding: .45rem .9rem; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; justify-self: start; }
+button.link { background: none; color: var(--fg); padding: 0; text-decoration: underline; }
+button.danger { background: var(--danger); }
+button.link.danger { background: none; color: var(--danger); }
+form.inline { display: inline; }
+table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--line); }
+.hint { color: var(--muted); margin: 0; font-size: .9em; }
+.error { color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: .5rem .75rem; }
+.notice { color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: .5rem .75rem; }
+.danger-zone { border-color: var(--danger); }

@@ -7,7 +7,7 @@ Every design decision currently in force, numbered in the order it was made. Cod
 - Rejected designs are in [DESIGN.md](DESIGN.md#rejected-alternatives). History is in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - The list was renumbered on 2026-12-20 to close gaps left by retired decisions. Commit messages from before that use the old numbers; the [old ID index](#old-id-index) maps them.
 
-The next free ID is **D-061**.
+The next free ID is **D-063**.
 
 ## Foundations
 
@@ -145,9 +145,9 @@ The next free ID is **D-061**.
 ## People, memory and grounding
 
 ### D-027 A person is a set of linked accounts
-*In force, to be replaced by D-051 and D-056.* `IDENTITY_<NAME>` links connector accounts. Sessions, memory and parked questions key on the person; an unlinked account is its own person.
+*Replaced for linked accounts by D-051 and D-056.* A linked account's person is its user ID, so sessions, memory and parked questions key on that. An unlinked account is still its own person (`<connector>:<account>`) until admission requires a user (D-053). `IDENTITY_<NAME>` entries are only imported once as users.
 **Why:** memory follows the human, not the account.
-**Cost:** linking moves folders at boot, and several old folders need a manual merge.
+**Cost:** a file already in the user's folder blocks the same name from an account's old folder; those are logged and merged by hand.
 
 ### D-028 One live session per person
 *In force.* Each session holds the person's messages, tool calls with real results, and delivered replies. It is injected as history until `SESSION_IDLE_TIMEOUT`, then archived by code as a transcript.
@@ -165,7 +165,7 @@ The next free ID is **D-061**.
 **Cost:** dated file names are now the model's choice.
 
 ### D-031 One wall clock
-*In force, to be replaced by D-055.* `TZ` pins `time.Local` at boot. `<context>` carries the zone, and every time a person reads is local.
+*In force; `<context>` replaced by D-055.* `TZ` pins `time.Local` at boot and is the zone for logs, reminder times and new users. A user's `<context>` is stamped in their own zone (D-055).
 **Why:** a UTC-only container set reminders at the wrong time and showed times nobody could check.
 **Cost:** one zone per instance.
 
@@ -269,12 +269,12 @@ The next free ID is **D-061**.
 Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built).
 
 ### D-051 The user ID is the root key
-*Accepted, not built.* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
+*Partly built (PWS-109): ingest resolves accounts through `user_integrations`, and a linked user's sessions and memory key on the user ID. Not yet: refusing unknown accounts (D-053) and reminders keyed by user.* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
 **Why:** each subsystem had chosen its own key, and every mismatch was a cross-user or lost-data bug.
 **Cost:** someone has to create a user before tobee will answer them.
 
 ### D-052 SQLite, through a per-user handle
-*Accepted, not built.* Users, integrations, jobs, sessions and tasks live in `data/tobee.db` (`modernc.org/sqlite`); memory stays as files. Per-user tables are reachable only through `store.For(userID)`, which adds the filter itself. Cross-user access is an operator-only handle that tools never receive.
+*Partly built (PWS-109): `users`, `user_integrations` and `web_sessions` are in `internal/store`. Jobs, sessions and tasks are still files.* Users, integrations, jobs, sessions and tasks live in `data/tobee.db` (`modernc.org/sqlite`); memory stays as files. Per-user tables are reachable only through `store.For(userID)`, which adds the filter itself. Cross-user access is an operator-only handle that tools never receive.
 **Why:** scoping should be impossible to forget, and provisioning and migration need transactions.
 **Cost:** a new dependency, and backups need the database file too.
 
@@ -289,12 +289,12 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** shared state needs locks, and one GPU still serializes model calls.
 
 ### D-055 Time zone is a user setting
-*Accepted, not built.* `users.timezone` is used for everything a person reads. The instance `TZ` is the default and the zone for logs.
+*Built for `<context>` (PWS-109); reminder times still use `TZ`.* `users.timezone` is used for everything a person reads. The instance `TZ` is the default and the zone for logs.
 **Why:** one instance zone was wrong for everyone outside it.
 **Cost:** log times and reply times can differ.
 
 ### D-056 Users are provisioned by code
-*Accepted, not built.* `CreateUser` inserts the row with default settings and creates the user's memory folder in one transaction. Linking an integration is a separate step. There are no per-user env vars, and a `tobee user …` command stands in until the web app exists.
+*Built (PWS-109): `users.Service`, the `tobee user` command and the web app (D-062).* `CreateUser` inserts the row with default settings and creates the user's memory folder in one transaction. Linking an integration is a separate step. There are no per-user env vars, and a `tobee user …` command stands in until the web app exists.
 **Why:** adding a person used to mean a redeploy.
 **Cost:** a schema change for each new setting.
 
@@ -317,6 +317,16 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 *In force.* **Size:** every prompt budget is measured with `llm.Size` and derived from `LLM_CONTEXT_TOKENS`. History gets a quarter of the prompt budget, and the turn backstop gets all of it. **Growth:** a live session over the prompt budget moves its oldest exchanges into its one transcript, which continues in a new file only at the 64 KiB memory cap. **Locking:** a per-person lock covers history, recording and archiving, and reflection runs from the sweep, never on a turn's path. **Recording:** the strategy marks its closing call unrecorded (`Conversation.Unrecord`), and the runtime records the delivered reply, action lines included. No `<outcome>` message is injected between turns.
 **Why:** fixed byte constants ignored the real context window; a long session could never be archived; archiving could delete a newer session's file; and the `<outcome>` message repeated what the reply already said.
 **Cost:** budgets are estimated at 4 bytes per token, not counted. Lessons waiting for the next sweep are lost in a crash.
+
+### D-061 Settings sync by version
+*In force.* Every settings write bumps `users.settings_version`, and only if the writer still holds the version it read (`ErrStale` otherwise). The agent caches each user's settings with their version; at the start of every turn it reads just the version, reloads the row only if it moved, and refuses a disabled user (`authz: denied`). A form submitted with an old version is refused and shows the current settings.
+**Why:** settings are edited in another process, and the agent must pick them up on the next message without a restart or a push channel; the same number stops two editors silently overwriting each other.
+**Cost:** one indexed read per turn, and a settings change applies from the next message, not mid-turn.
+
+### D-062 The web app is its own service
+*In force.* The settings web app lives in `web/` (binary `tobee-web`), with its own Dockerfile, compose file and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. Sign-in is a login and password (PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Only an owner links connector accounts.
+**Why:** the web app deploys, restarts and fails independently of the agent, and keeping it server-rendered adds no frontend toolchain.
+**Cost:** two processes on one SQLite file (WAL, one host), and a self-service account link needs verification before members can do it themselves.
 
 ## Old ID index
 

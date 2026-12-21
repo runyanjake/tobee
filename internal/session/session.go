@@ -400,3 +400,37 @@ func plural(n int) string {
 func oneLine(s string) string {
 	return llm.Clip(strings.Join(strings.Fields(s), " "), 300)
 }
+
+// Rekey moves a saved session from one person key to another before Open
+// loads it, rewriting its transcript path from oldDir to newDir. It is for
+// the one-time import of env-linked people as users (D-059); a missing
+// session is not an error.
+func Rekey(dir, from, to, oldDir, newDir string) error {
+	s := &Store{dir: dir}
+	src := s.path(from)
+	b, err := os.ReadFile(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("session: rekey: %w", err)
+	}
+	var sess Session
+	if err := json.Unmarshal(b, &sess); err != nil {
+		return fmt.Errorf("session: rekey %s: %w", src, err)
+	}
+	if _, err := os.Stat(s.path(to)); err == nil {
+		return fmt.Errorf("session: rekey: %s already has a session", to)
+	}
+	sess.Person = to
+	if rest, ok := strings.CutPrefix(sess.Transcript, oldDir+"/"); ok {
+		sess.Transcript = newDir + "/" + rest
+	}
+	if b, err = json.Marshal(&sess); err != nil {
+		return err
+	}
+	if err := writeAtomic(s.path(to), b); err != nil {
+		return fmt.Errorf("session: rekey: %w", err)
+	}
+	return os.Remove(src)
+}

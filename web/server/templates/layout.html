@@ -1,0 +1,29 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tobee</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">tobee</a>
+  {{with .Me}}
+  <nav>
+    <a href="/users/{{.ID}}">My settings</a>
+    {{if eq .Role "owner"}}<a href="/users">Users</a>{{end}}
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit" class="link">Sign out ({{.Login}})</button>
+    </form>
+  </nav>
+  {{end}}
+</header>
+<main>
+{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}

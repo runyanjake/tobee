@@ -35,14 +35,19 @@ import (
 	userserver "github.com/runyanjake/tobee/internal/servers/user"
 	workspaceserver "github.com/runyanjake/tobee/internal/servers/workspace"
 	"github.com/runyanjake/tobee/internal/session"
+	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/taskqueue"
 	"github.com/runyanjake/tobee/internal/telemetry"
+	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/internal/workspace"
 )
 
 func main() {
 	if err := godotenv.Load(); err != nil {
 		os.Stderr.WriteString("no .env file found, using environment variables\n")
+	}
+	if len(os.Args) > 1 && os.Args[1] == "user" {
+		os.Exit(userCommand(os.Args[2:], os.Stdin, os.Stdout))
 	}
 
 	setupLogging()
@@ -82,16 +87,28 @@ func main() {
 	abilityReg.Register(queue.Reporter())
 	engine := ingest.New(queue)
 	abilityReg.Register(engine.Reporter())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// --- Users (D-051, D-056) ----------------------------------------------
+	db, err := store.Open(dbPath(dataDir))
+	if err != nil {
+		fatal("store: open failed", err)
+	}
+	defer db.Close()
+	userSvc := &users.Service{DB: db, Memory: memFS, DefaultTimezone: envOr("TZ", "UTC")}
 	people, err := identity.Load(os.Environ())
 	if err != nil {
 		fatal("identity: config", err)
 	}
-	engine.SetIdentities(people)
-	memoryserver.LinkIdentities(memFS, people.People())
+	// Opened before the session store, so imported sessions load under their user.
+	if err := userSvc.ImportIdentities(ctx, people, dataDir+"/sessions"); err != nil {
+		slog.Error("users: identity import incomplete", "err", err)
+	}
+	directory := users.NewDirectory(db)
+	engine.SetIdentities(directory.Person)
 	memoryserver.MigrateReserved(memFS)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	host := mcphost.New()
 	abilityReg.Register(host.Reporter())
@@ -227,7 +244,7 @@ func main() {
 	strategy := newStrategy(envOr("AGENT_STRATEGY", "react"), model, host, states, out, window)
 	runtime := agent.NewRuntime(queue, ctxb, out, strategy, agent.Config{
 		TurnBudget: mustDuration("AGENT_TURN_BUDGET", 2*time.Minute),
-	}).WithSessions(sessions)
+	}).WithSessions(sessions).WithUsers(directory)
 
 	// --- Lifecycle ------------------------------------------------------------
 	engine.Start(ctx)
@@ -277,6 +294,11 @@ func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent
 		fatal("AGENT_STRATEGY: unknown strategy", fmt.Errorf("%q (known: react)", name))
 		return nil
 	}
+}
+
+// dbPath is the user database (D-052): DB_PATH, or tobee.db in the data dir.
+func dbPath(dataDir string) string {
+	return envOr("DB_PATH", filepath.Join(dataDir, "tobee.db"))
 }
 
 func mustRegister(e *ingest.Engine, src ingest.Source) {

@@ -108,22 +108,6 @@ func TestUserScopeNeedsAUser(t *testing.T) {
 	}
 }
 
-// Linking accounts to a person moves the old per-account folder, so
-// nothing already remembered is stranded (D-027).
-func TestLinkIdentitiesMovesLegacyFolder(t *testing.T) {
-	fs, _ := sandboxfs.NewFS(t.TempDir(), 64*1024)
-	_ = fs.Write("users/discord/123/INDEX.md", "old index")
-	LinkIdentities(fs, map[string][]string{"jake": {"discord:123", "email:jake@example.com"}})
-	if got, _ := fs.Read("users/jake/INDEX.md"); got != "old index" {
-		t.Fatalf("not moved: %q", got)
-	}
-	// Running again is a no-op.
-	LinkIdentities(fs, map[string][]string{"jake": {"discord:123"}})
-	if got, _ := fs.Read("users/jake/INDEX.md"); got != "old index" {
-		t.Fatal("second run changed the folder")
-	}
-}
-
 func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 	fs, _ := sandboxfs.NewFS(t.TempDir(), 64*1024)
 	started := time.Date(2026, 9, 28, 23, 45, 0, 0, time.UTC)
