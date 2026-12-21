@@ -185,6 +185,15 @@ func (m *FS) Rename(from, to string) error {
 	return os.Rename(src, dst)
 }
 
+// MkdirAll creates rel and any missing parents.
+func (m *FS) MkdirAll(rel string) error {
+	abs, err := m.resolve(rel)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(abs, 0o755)
+}
+
 // DirExists reports whether rel is an existing directory.
 func (m *FS) DirExists(rel string) bool {
 	abs, err := m.resolve(rel)

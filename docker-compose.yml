@@ -11,3 +11,18 @@ services:
       # Allows the container to reach LM Studio on the host machine.
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+
+  # The settings web app (web/). Shares ./data with the agent: users and
+  # settings live in data/tobee.db. http://localhost:8080
+  tobee-web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    env_file: .env
+    environment:
+      - WEB_ADDR=:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

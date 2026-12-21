@@ -590,39 +590,6 @@ func deleteHandler(fs *sandboxfs.FS) mcpserver.Handler {
 	}
 }
 
-// LinkIdentities moves a newly linked person's memory from its old
-// per-account folder (users/<connector>/<account>) to users/<person>, so
-// linking accounts never strands what was already remembered (D-027). With
-// several old folders, the first moves and the rest are left for a human to
-// merge.
-func LinkIdentities(fs *sandboxfs.FS, people map[string][]string) {
-	for person, accounts := range people {
-		target := "users/" + person
-		if fs.DirExists(target) {
-			continue
-		}
-		moved := false
-		for _, acct := range accounts {
-			conn, id, _ := strings.Cut(acct, ":")
-			legacy := scope.UserScope{Connector: conn, User: id}.Dir()
-			if !fs.DirExists(legacy) {
-				continue
-			}
-			if moved {
-				slog.Warn("memory: another account folder for this person; merge by hand",
-					"person", person, "folder", legacy, "into", target)
-				continue
-			}
-			if err := fs.Rename(legacy, target); err != nil {
-				slog.Error("memory: link failed", "person", person, "from", legacy, "err", err)
-				continue
-			}
-			slog.Info("memory: linked account folder to person", "person", person, "from", legacy, "to", target)
-			moved = true
-		}
-	}
-}
-
 // ArchiveTranscript appends exchanges to the session's transcript in the
 // person's reserved area, where memory_grep and resources_read still reach it
 // but no tool can change it (D-037). A conversation is one file until the next

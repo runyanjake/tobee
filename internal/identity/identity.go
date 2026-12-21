@@ -1,6 +1,6 @@
-// Package identity links connector accounts to one person, so sessions,
-// memory, and parked questions follow a user across Discord, email, and
-// whatever comes next (D-027).
+// Package identity parses the IDENTITY_<NAME> env entries that linked
+// connector accounts to one person before users lived in the database. They
+// are read only to import those people as users once (D-051, D-059).
 package identity
 
 import (
@@ -44,21 +44,6 @@ func Load(environ []string) (*Directory, error) {
 		}
 	}
 	return d, nil
-}
-
-// Person names who owns a connector account. Unlinked accounts are their
-// own person, "<connector>:<account>". Empty when there is no account.
-func (d *Directory) Person(connector, accountID string) string {
-	if accountID == "" {
-		return ""
-	}
-	k := account(connector, accountID)
-	if d != nil {
-		if p, ok := d.people[k]; ok {
-			return p
-		}
-	}
-	return k
 }
 
 // People returns linked people and their accounts, sorted by name.

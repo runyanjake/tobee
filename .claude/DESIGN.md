@@ -507,6 +507,23 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 
 `CreateUser(display_name, role)` runs in one transaction: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. Until the settings web app exists, the operator runs these through a `tobee user …` subcommand of the same binary.
 
+### What is built (PWS-109)
+
+- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `role`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
+- `internal/users`: `Service` holds the rules (members edit only their own name, zone and locale; owners change roles, status, flags and links; the last active owner stays), `Directory` resolves accounts at ingest and caches settings by version (D-061), and `ImportIdentities` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
+- `tobee user list|create|passwd|link|delete` runs the same `Service` as the operator; it is how the first owner is created.
+- `web/`: the `tobee-web` service (D-062): `/login`, `/users/{id}` (own settings, linked accounts, password), `/users` (owner: list and create), link/unlink and delete forms, `/healthz`.
+
+### Settings sync (D-061)
+
+```
+web app ──UpdateSettings(expect=v)──► users row (settings_version v+1)
+                                            ▲
+agent turn ──Version()── same? use cache ───┘  moved? Get() and re-cache
+```
+
+The check runs once per turn in `Runtime.admit`, before the system prompt is built: a disabled user is dropped there, and the user's zone stamps `<context>`. A user who is not in the database (an unlinked account) gets instance defaults.
+
 ### Permission layer (D-053)
 
 `internal/authz` is the only place that decides whether something may happen. It is called at three points, and nothing skips it:

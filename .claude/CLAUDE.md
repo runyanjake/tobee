@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. There is no database and no vector store (a SQLite store for users and per-user state is accepted, not built: D-052). Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
+tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. Users, their linked accounts and settings are in a SQLite database, `data/tobee.db` (D-052); there is no vector store. A separate service, the settings web app in `web/`, edits users and settings; the agent picks changes up by settings version on the user's next message (D-061, D-062). Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
 
 ## Tech Stack & Tooling
 
@@ -13,18 +13,19 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
   - `github.com/emersion/go-imap/v2` v2.0.0-beta.8 and `github.com/emersion/go-message` v0.18.2 (email)
   - `github.com/joho/godotenv` v1.5.1
   - `github.com/robfig/cron/v3` v3.0.1
+  - `modernc.org/sqlite` v1.40.0 (pure Go, no cgo; newer versions need Go 1.26)
 - **Package manager:** Go modules. There is no Makefile, task runner, or external linter config.
 - **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-021, D-023).
   - Dev: LM Studio on the host (`docker-compose.yml`, `host.docker.internal:1234`).
   - Prod: Ollama container with an Nvidia GPU (`docker-compose.ollama.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-049).
 - **Container images:** build on `golang:1.25-alpine`, run on `alpine:3.20`.
-- **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain.
+- **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain. The web app has its own pipeline, `web/Jenkinsfile` (a separate Jenkins job): lint, test, compose up of `web/docker-compose.yml`, and a `/healthz` plus sign-in page check.
 
 ## Directory Structure
 
 | Path | Purpose |
 |---|---|
-| `cmd/tobee/` | `main.go`: env parsing and wiring only. |
+| `cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. |
 | `internal/event/` | `Event`, `Address`, `Actor`, resume keys. Shared by every layer. |
 | `internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, allowlists. |
 | `internal/taskqueue/` | Durable task queue and parked tasks under `data/tasks/`. |
@@ -41,13 +42,16 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
 | `internal/workspace/` | Parses `WORKSPACE_AREA_*` env vars into sandboxed areas. |
 | `internal/scope/` | Per-turn user/channel scope on `context.Context` and in MCP `_meta`. |
 | `internal/telemetry/` | Log categories and correlation (D-022). |
-| `internal/identity/` | Links connector accounts to one person (D-027). |
+| `internal/identity/` | Parses legacy `IDENTITY_<NAME>` env entries, read only to import them as users (D-027). |
+| `internal/store/` | SQLite: `users`, `user_integrations`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
+| `internal/users/` | User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords, the identity import. |
+| `web/` | The settings web app, its own service (D-062): `main.go` (`tobee-web`), `server/` (handlers, templates, CSS), `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-028). |
 | `prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-024). |
 | `prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
 | `prompts/state/` | `turn.md`: the one directive appended after the user's message. |
 | `static/images/` | Cat photos. Not referenced by code. |
-| `data/` | Runtime state (gitignored): `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. |
+| `data/` | Runtime state (gitignored): `tobee.db`, `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. |
 | `.claude/` | This knowledge base. |
 
 ## Developer Workflow Commands
@@ -82,6 +86,17 @@ gofmt -l .                      # must print nothing
 go vet ./...
 docker build --target lint .    # CI lint stage
 docker build --target test .    # CI test stage: go test ./... against the image's GNU grep
+
+# Users: the first owner comes from the shell, everyone else from the web app
+echo 'a long password' | go run ./cmd/tobee user create jake -role owner -password-stdin
+go run ./cmd/tobee user link jake discord 264301820258680834
+go run ./cmd/tobee user list
+
+# Settings web app (web/): http://localhost:8080
+WEB_ADDR=:8080 go run ./web
+docker build -f web/Dockerfile --target lint .   # web CI lint stage
+docker build -f web/Dockerfile --target test .   # web CI test stage
+docker compose -f web/docker-compose.yml up -d --build   # prod; its Jenkins job uses web/Jenkinsfile
 
 # Prod (Linux + Nvidia GPU)
 cp .env.prod.example .env.prod
@@ -180,6 +195,8 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - `.env` is the config surface. New variables go in `.env.example` with a one-line comment and are read in `cmd/tobee/main.go`. Anything the prod deploy needs also goes in `.env.prod.example` and the `Jenkinsfile`'s rendered env file.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
 - Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
+- A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/server/templates/user.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
+- The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule about who may change what lives in `users.Service`, not in a handler.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 
 ### Git
