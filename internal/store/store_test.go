@@ -179,3 +179,34 @@ func TestWebSessionsExpireAndPasswordChangeSignsOut(t *testing.T) {
 		t.Fatalf("Credentials() = %q, %v", hash, err)
 	}
 }
+
+// The agent and the web app may boot at the same moment on one database;
+// each migration must run exactly once and neither may fail.
+func TestConcurrentOpensMigrateOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tobee.db")
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		go func() {
+			db, err := Open(path)
+			if err == nil {
+				db.Close()
+			}
+			errs <- err
+		}()
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent open: %v", err)
+		}
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	db.sql.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n)
+	if n != len(migrations) {
+		t.Fatalf("%d migration rows, want %d", n, len(migrations))
+	}
+}

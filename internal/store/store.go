@@ -101,14 +101,24 @@ func (d *DB) migrate(ctx context.Context) error {
 		return fmt.Errorf("store: read schema version: %w", err)
 	}
 	for v := applied + 1; v <= len(migrations); v++ {
+		// The agent and the web app open the same file and may boot together.
+		// Claiming the version is the transaction's first statement, so it
+		// takes the write lock before anything else: a second process waits
+		// (busy_timeout), then finds the version taken and skips it.
+		var taken bool
 		err := d.tx(ctx, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, migrations[v-1]); err != nil {
+			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now())
+			if uniqueErr(err) == ErrConflict {
+				taken = true
+				return err // roll back: nothing else ran
+			}
+			if err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now())
+			_, err = tx.ExecContext(ctx, migrations[v-1])
 			return err
 		})
-		if err != nil {
+		if err != nil && !taken {
 			return fmt.Errorf("store: migration %d: %w", v, err)
 		}
 	}
