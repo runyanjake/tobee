@@ -10,7 +10,7 @@ import (
 const markerMaxLen = 24
 
 // Handler puts a scannable [TAG] at the front of every message and adds
-// cat=system to any record that sets no category (D-040, D-058).
+// cat=system to any record that sets no category (D-022, D-040).
 type Handler struct {
 	inner  slog.Handler
 	cat    Category // from WithAttrs, for records that carry no "subsystem: event" message

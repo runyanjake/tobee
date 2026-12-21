@@ -32,7 +32,7 @@ func TestPinnedInServerThenURIOrder(t *testing.T) {
 }
 
 // Pinned text lands in the system prompt; an untrusted server must not
-// be able to put it there (D-038).
+// be able to put it there (D-020).
 func TestUntrustedServerCannotPin(t *testing.T) {
 	h := New()
 	defer h.Close()
@@ -72,7 +72,7 @@ func TestReadRoutesByTemplatePrefix(t *testing.T) {
 }
 
 // Priority orders the system prompt so per-turn text lands after text that
-// never changes, keeping the stable prefix cacheable (D-017, D-054). Without
+// never changes, keeping the stable prefix cacheable (D-010, D-036). Without
 // this, the memory server's blocks sorted ahead of the system prompt by name.
 func TestPinnedHighestPriorityFirst(t *testing.T) {
 	h := New()

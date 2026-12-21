@@ -1,5 +1,5 @@
 // Package abilities holds the Reporter contract behind the status tools.
-// Output is appended to replies verbatim (D-030), so it must be deterministic.
+// Output is appended to replies verbatim (D-014), so it must be deterministic.
 package abilities
 
 import (
@@ -18,7 +18,7 @@ import (
 // The summary is read by a person, so it speaks as tobee ("I've handled 2
 // messages") and reports activity — what was done, what failed, what is
 // waiting. Inventory, counts of connected things and internal names belong in
-// the full report, which is the operator's view (D-053).
+// the full report, which is the operator's view (D-035).
 type Reporter interface {
 	Name() string
 	Render(ctx context.Context, since time.Time) (full, summary string)

@@ -25,10 +25,10 @@ const (
 	// reservedDir is tobee's own area inside a scope. Code writes it, the
 	// model may read and search it, and no tool may change or delete it: the
 	// conversation record and what it learned are not the model's to edit,
-	// however it is asked (D-055).
+	// however it is asked (D-037).
 	reservedDir = ".tobee"
 
-	// Lessons are the one memory file put in every system prompt (D-052).
+	// Lessons are the one memory file put in every system prompt (D-034).
 	// The caps are what make that safe: a bounded block, not a growing one.
 	lessonsPath      = reservedDir + "/lessons.md"
 	lessonsMaxBytes  = 1024
@@ -36,7 +36,7 @@ const (
 	lessonLineMax    = 200
 
 	// The manifest is names only, capped, so the model knows what it has
-	// already saved without reading any of it (D-054).
+	// already saved without reading any of it (D-036).
 	manifestURI       = uriPrefix + "user/.files"
 	manifestMaxFiles  = 50
 	manifestMaxBytes  = 1024
@@ -61,7 +61,7 @@ func New(instructions string, fs *sandboxfs.FS) *mcpserver.Server {
 
 	// Pinned: the model kept starting a second file for something it had
 	// already saved, because knowing what exists needed a tool call it didn't
-	// make. Names only, so this stays structural context like <servers> (D-054).
+	// make. Names only, so this stays structural context like <servers> (D-036).
 	srv.AddResource(mcpserver.Resource{
 		URI:         manifestURI,
 		Name:        "files",
@@ -69,13 +69,13 @@ func New(instructions string, fs *sandboxfs.FS) *mcpserver.Server {
 		MIMEType:    "text/markdown",
 		Pinned:      true,
 		// Last of the pinned blocks: it changes whenever a file is saved, so
-		// everything above it stays cacheable (D-017).
+		// everything above it stays cacheable (D-010).
 		PinPriority: 0.5,
 		Read:        readManifest(fs),
 	})
 
 	// Pinned, so guidance that must always apply doesn't depend on the model
-	// choosing to look for it (D-052). Read fresh each turn, per user.
+	// choosing to look for it (D-034). Read fresh each turn, per user.
 	srv.AddResource(mcpserver.Resource{
 		URI:         uriPrefix + "user/" + lessonsPath,
 		Name:        "lessons",
@@ -224,7 +224,7 @@ func readableRoots(ctx context.Context, scopeArg string) ([]scopedRoot, error) {
 }
 
 // joinScope confines p to the scope root. sandboxfs only keeps paths inside
-// the whole memory tree, so "../<other user>" must be stopped here (D-013).
+// the whole memory tree, so "../<other user>" must be stopped here (D-007).
 func joinScope(root scopedRoot, p string) (string, error) {
 	p = strings.TrimPrefix(p, "/")
 	if p == "" {
@@ -285,7 +285,7 @@ func writeHandler(fs *sandboxfs.FS) mcpserver.Handler {
 			return "", err
 		}
 		// Creating a second home for something already saved is worse than a
-		// refusal: the user ends up with two shopping lists and no error (D-054).
+		// refusal: the user ends up with two shopping lists and no error (D-036).
 		if clash := clashingPath(fs, root, full); clash != "" {
 			return "", fmt.Errorf("%s already holds this: write there instead, or delete it first",
 				uri(root.Label, clash))
@@ -329,7 +329,7 @@ const maxGrepContext = 10
 
 // grepHandler is a thin front for sandboxfs.Grep: it turns typed fields into
 // grep options, applies the one access rule grep doesn't know about (the
-// conversation archive is opt-in), and renders the rows (D-061).
+// conversation archive is opt-in), and renders the rows (D-043).
 func grepHandler(fs *sandboxfs.FS) mcpserver.Handler {
 	return func(ctx context.Context, args json.RawMessage) (string, error) {
 		var in struct {
@@ -373,7 +373,7 @@ func grepHandler(fs *sandboxfs.FS) mcpserver.Handler {
 				}
 			}
 			// A file named after the thing asked for is usually the answer, and
-			// grep reads contents only (D-060).
+			// grep reads contents only (D-042).
 			matched, _ := fs.MatchNames(in.Pattern, dir, remaining)
 			for _, f := range matched {
 				rel := scopeRel(r, f)
@@ -386,7 +386,7 @@ func grepHandler(fs *sandboxfs.FS) mcpserver.Handler {
 				// shopping_list.md by name, returned the URI alone, and the
 				// model called grep four more ways instead of reading it. The
 				// result has to carry enough to answer or to aim the next
-				// read (D-064).
+				// read (D-046).
 				writeNamePreview(&names, fs, f)
 				remaining--
 			}
@@ -419,7 +419,7 @@ func grepHandler(fs *sandboxfs.FS) mcpserver.Handler {
 }
 
 // renderGrep writes the rows and returns how many of the limit they used. The
-// archive goes last so it can never crowd out a real file (D-060).
+// archive goes last so it can never crowd out a real file (D-042).
 func renderGrep(sb *strings.Builder, r scopedRoot, hits []sandboxfs.GrepHit, grouped, history bool, limit int) int {
 	var own, archive []sandboxfs.GrepHit
 	for _, h := range hits {
@@ -531,7 +531,7 @@ func listHandler(fs *sandboxfs.FS) mcpserver.Handler {
 			}
 			if phrase := strings.TrimSpace(in.Name); phrase != "" {
 				// Name matching ignores case, spaces and separators, so natural
-				// language finds the file: "Shopping List" → shopping_list.md (D-061).
+				// language finds the file: "Shopping List" → shopping_list.md (D-043).
 				if files, err = fs.MatchNames(phrase, start, 0); err != nil {
 					return "", err
 				}
@@ -592,7 +592,7 @@ func deleteHandler(fs *sandboxfs.FS) mcpserver.Handler {
 
 // LinkIdentities moves a newly linked person's memory from its old
 // per-account folder (users/<connector>/<account>) to users/<person>, so
-// linking accounts never strands what was already remembered (D-045). With
+// linking accounts never strands what was already remembered (D-027). With
 // several old folders, the first moves and the rest are left for a human to
 // merge.
 func LinkIdentities(fs *sandboxfs.FS, people map[string][]string) {
@@ -625,9 +625,9 @@ func LinkIdentities(fs *sandboxfs.FS, people map[string][]string) {
 
 // ArchiveTranscript appends exchanges to the session's transcript in the
 // person's reserved area, where memory_grep and resources_read still reach it
-// but no tool can change it (D-055). A conversation is one file until the next
+// but no tool can change it (D-037). A conversation is one file until the next
 // exchange would push it past the memory file cap; it then continues in the
-// next free name, which says so (D-069). Returns the file now being written.
+// next free name, which says so (D-060). Returns the file now being written.
 func ArchiveTranscript(fs *sandboxfs.FS, sess *session.Session, part []session.Exchange) (string, error) {
 	current, size := sess.Transcript, 0
 	if current != "" {
@@ -685,7 +685,7 @@ func readLessons(fs *sandboxfs.FS) func(context.Context) (string, error) {
 }
 
 // AppendLessons adds dated lines to a person's lessons file and trims the
-// oldest away, so the pinned block stays bounded whatever happens (D-052).
+// oldest away, so the pinned block stays bounded whatever happens (D-034).
 // Called from the session archive path, which has a person but no scope.
 func AppendLessons(fs *sandboxfs.FS, person string, lessons []string, now time.Time) error {
 	if person == "" || len(lessons) == 0 {
@@ -699,7 +699,7 @@ func AppendLessons(fs *sandboxfs.FS, person string, lessons []string, now time.T
 	lines := splitLines(body)
 	// The same failure recurs, so the same lesson gets drawn again. Under the
 	// byte cap each duplicate evicts an older, different lesson: one file held
-	// "list the schedule for the id, then cancel it" seven times (D-065).
+	// "list the schedule for the id, then cancel it" seven times (D-047).
 	seen := map[string]bool{}
 	for _, l := range lines {
 		seen[lessonKey(l)] = true
@@ -765,7 +765,7 @@ const manifestPreamble = "Files you have already saved for this user. " +
 // readManifest lists the user's memory paths, names only. Transcripts are
 // counted rather than listed: one per closed conversation would crowd out
 // everything worth seeing. Never an error — no user or no files means nothing
-// is pinned (D-054).
+// is pinned (D-036).
 func readManifest(fs *sandboxfs.FS) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		s, ok := scope.From(ctx)
@@ -819,7 +819,7 @@ func plural(n int) string {
 // exact overwrite is fine, and so are genuinely different names.
 //
 // The case that prompted this: "shopping_list.md" existed and the model wrote
-// "shopping_list/INDEX.md", leaving two lists (D-054).
+// "shopping_list/INDEX.md", leaving two lists (D-036).
 func clashingPath(fs *sandboxfs.FS, root scopedRoot, full string) string {
 	if fs.Exists(full) {
 		return "" // overwriting the same path is the intended way to update
@@ -885,7 +885,7 @@ func normalizeStem(p string) string {
 }
 
 // reservedRel reports whether a scope-relative path is inside tobee's own
-// area, which no tool may write to or delete (D-055).
+// area, which no tool may write to or delete (D-037).
 func reservedRel(rel string) bool {
 	rel = strings.TrimPrefix(path.Clean("/"+rel), "/")
 	return rel == reservedDir || strings.HasPrefix(rel, reservedDir+"/")
@@ -923,7 +923,7 @@ func underReserved(p string) bool {
 	return false
 }
 
-// MigrateReserved moves transcripts and lessons written before D-055 into each
+// MigrateReserved moves transcripts and lessons written before D-037 into each
 // user's reserved area. Idempotent, and it only touches paths directly under a
 // person root so a user's own "conversations" folder is left alone.
 func MigrateReserved(fs *sandboxfs.FS) {
@@ -974,7 +974,7 @@ func MigrateReserved(fs *sandboxfs.FS) {
 	}
 }
 
-// legacyAt reports whether p is a pre-D-055 code-owned file sitting directly
+// legacyAt reports whether p is a pre-D-037 code-owned file sitting directly
 // under a person root of the given depth ("users/<name>" is 2).
 func legacyAt(p string, depth int) (root, rest string, ok bool) {
 	segs := strings.Split(p, "/")

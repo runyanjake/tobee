@@ -1,5 +1,5 @@
 // Package system is the built-in "system" MCP server: prompts/system/*.md as
-// pinned resources, which the host puts in every system prompt in filename order (D-042).
+// pinned resources, which the host puts in every system prompt in filename order (D-024).
 package system
 
 import (

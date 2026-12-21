@@ -1,5 +1,5 @@
 // Package delivery routes output to an event.Address by connector name. The origin
-// reply is delivered in code, not by a tool, so the model can't skip it (D-035).
+// reply is delivered in code, not by a tool, so the model can't skip it (D-017).
 package delivery
 
 import (

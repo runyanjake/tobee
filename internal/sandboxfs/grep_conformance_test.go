@@ -13,7 +13,7 @@ import (
 // deployment. Prod is GNU grep inside the Alpine image on an Ubuntu host; dev
 // is whatever macOS has (BSD grep, or ugrep/GNU from Homebrew). This runs the
 // same battery against every grep it can find, so a variant that differs where
-// we depend on it fails here instead of in a turn (D-061).
+// we depend on it fails here instead of in a turn (D-043).
 //
 // Point it at a specific set with TOBEE_GREP_BINS, which is how to check the
 // deployment target:

@@ -87,7 +87,7 @@ func TestParseSince(t *testing.T) {
 // it, so a stray status_summary call put "I've handled 3 messages on Discord"
 // at the end of answers about shopping lists. The summary now informs the model
 // instead of rendering itself; the report, which a person asks for explicitly
-// and which must stay exact, is still verbatim (D-030, D-064).
+// and which must stay exact, is still verbatim (D-014, D-046).
 func TestOnlyTheReportRendersItself(t *testing.T) {
 	h := mcphost.New()
 	t.Cleanup(h.Close)

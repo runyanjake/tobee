@@ -1,8 +1,8 @@
 // Package status is the built-in "status" MCP server, rendered by each
-// abilities.Reporter. Only the report is Verbatim (D-030): a verbatim result is
+// abilities.Reporter. Only the report is Verbatim (D-014): a verbatim result is
 // appended to the reply whether or not the reply is about it, so a stray
 // summary call put "I've handled 3 messages on Discord" at the end of answers
-// about shopping lists (D-064).
+// about shopping lists (D-046).
 package status
 
 import (

@@ -16,7 +16,7 @@ import (
 // copied the example's literal value: an instruction reading `memory_list
 // name="Shopping List"` produced a real search for "shopping list" in the
 // middle of a conversation about basketball reminders, spending two steps of
-// the turn (D-062). Tool names appear bare; what an argument does is described
+// the turn (D-044). Tool names appear bare; what an argument does is described
 // in words.
 func TestPromptsCarryNoCallSyntaxOrWorkedArguments(t *testing.T) {
 	banned := []struct {

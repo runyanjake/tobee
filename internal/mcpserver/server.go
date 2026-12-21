@@ -1,5 +1,5 @@
 // Package mcpserver builds tobee's built-in MCP servers, which the host connects to
-// in memory exactly like external ones (D-033).
+// in memory exactly like external ones (D-015).
 package mcpserver
 
 import (
@@ -16,11 +16,11 @@ import (
 	"github.com/runyanjake/tobee/internal/scope"
 )
 
-// The host honors these metadata keys only from trusted servers (D-038).
+// The host honors these metadata keys only from trusted servers (D-020).
 const (
-	// On a tool definition: output is user-facing text appended to the reply in code (D-030).
+	// On a tool definition: output is user-facing text appended to the reply in code (D-014).
 	MetaVerbatim = "tobee/verbatim"
-	// On a tool result: pause the task until the user answers; the value is an Await (D-036).
+	// On a tool result: pause the task until the user answers; the value is an Await (D-018).
 	MetaAwait = "tobee/await"
 )
 
@@ -44,7 +44,7 @@ type Tool struct {
 	// outside tobee. Always sent: absent means true in the MCP spec.
 	OpenWorld bool
 	// Destructive (MCP destructiveHint) makes the host ask the user before
-	// running the call (D-047). Always sent: absent means true in the spec.
+	// running the call (D-029). Always sent: absent means true in the spec.
 	Destructive bool
 	Verbatim    bool
 }
@@ -153,7 +153,7 @@ func errorResult(err error) *mcp.CallToolResult {
 }
 
 // Resource is one fixed resource. Pinned resources are placed in every
-// system prompt by the host (D-042); Read is called on each read.
+// system prompt by the host (D-024); Read is called on each read.
 type Resource struct {
 	URI         string
 	Name        string
@@ -162,7 +162,7 @@ type Resource struct {
 	Pinned      bool
 	// PinPriority orders pinned resources in the system prompt, highest
 	// first. Default 1. Give per-turn text a lower value so it lands after
-	// text that never changes and the stable prefix stays cacheable (D-017).
+	// text that never changes and the stable prefix stays cacheable (D-010).
 	PinPriority float64
 	Read        func(ctx context.Context) (string, error)
 }

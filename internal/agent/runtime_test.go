@@ -174,7 +174,7 @@ func chatEvent(id, content, inReplyTo string) event.Event {
 }
 
 // A clarifying question parks the task; the answer resumes it with the
-// original request, the question, and the answer as ordinary chat (D-036).
+// original request, the question, and the answer as ordinary chat (D-018).
 func TestAskParksAndAnswerResumes(t *testing.T) {
 	h := newHarness(t)
 
@@ -227,7 +227,7 @@ func TestGreetingIsOneCallOneMessage(t *testing.T) {
 }
 
 // Verbatim tool output reaches the user even when the model's own words
-// say something else (D-030); the lookup's reply needs no synthesis phase.
+// say something else (D-014); the lookup's reply needs no synthesis phase.
 func TestVerbatimToolOutputIsDelivered(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
@@ -241,7 +241,7 @@ func TestVerbatimToolOutputIsDelivered(t *testing.T) {
 	}
 	// The tool result is what happened, and it is saved to the session; the
 	// "already shown" note is harness text in its own message, so it never
-	// reaches a transcript (D-060).
+	// reaches a transcript (D-042).
 	msgs := h.llm.requests[1]
 	result, note := msgs[len(msgs)-2], msgs[len(msgs)-1]
 	if result.Role != llm.RoleTool || result.Content != "Everything quiet." {
@@ -259,7 +259,7 @@ func TestVerbatimToolOutputIsDelivered(t *testing.T) {
 
 // A verbatim tool renders the finished answer, so once one has run they all
 // close: stacking a second report on the first is how a shopping-list request
-// came back as a status dump (D-060).
+// came back as a status dump (D-042).
 func TestVerbatimToolClosesAfterRendering(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
@@ -300,7 +300,7 @@ func TestPlanShownOnlyWhenMultiStepAndEditable(t *testing.T) {
 }
 
 // A turn that stops learning anything is forced to reply rather than failing
-// silently. There is no call cap: staleness is what ends it (D-057).
+// silently. There is no call cap: staleness is what ends it (D-039).
 func TestStallForcesReply(t *testing.T) {
 	h := newHarness(t, statusServer())
 	// Four different calls, each returning the same thing: not repeats, but no
@@ -324,7 +324,7 @@ func TestStallForcesReply(t *testing.T) {
 }
 
 // Unreadable output is retried once with a nudge and never kept in the
-// transcript, so later calls can't continue it (D-041).
+// transcript, so later calls can't continue it (D-023).
 func TestInvalidOutputIsNotKept(t *testing.T) {
 	h := newHarness(t)
 	h.llm.script(
@@ -348,7 +348,7 @@ func TestInvalidOutputIsNotKept(t *testing.T) {
 }
 
 // The reasoning chain is reconstructable from the log alone, all tagged
-// with the task (D-040).
+// with the task (D-022).
 func TestTurnLogsTheReasoningChain(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
@@ -382,14 +382,14 @@ func TestTurnLogsTheReasoningChain(t *testing.T) {
 		}
 		chain = append(chain, cat+" "+rec["msg"].(string))
 	}
-	// Each record carries both its category and its scannable tag (D-040, D-058).
+	// Each record carries both its category and its scannable tag (D-022, D-040).
 	want := []string{
 		"input [INPUT] agent: input",
 		"thinking [REASONING] agent: reasoning",
 		"thinking [PLAN] agent: plan",
 		"action [TOOL_CALL] agent: tool call",
 		"action [TOOL_RESULT] agent: tool result",
-		// A verbatim tool rendered the answer, so the verbatim tools close (D-060).
+		// A verbatim tool rendered the answer, so the verbatim tools close (D-042).
 		"action [TOOL_CLOSED] agent: tool closed",
 		"output [OUTPUT] agent: output",
 	}
@@ -437,7 +437,7 @@ func memoryServer(t *testing.T, files ...string) (*mcpserver.Server, *sandboxfs.
 }
 
 // "Delete these" needs the previous message: a session carries it into the
-// next turn, including what tools really returned (D-046).
+// next turn, including what tools really returned (D-028).
 func TestSessionCarriesTheConversation(t *testing.T) {
 	h := newHarness(t)
 	h.llm.script(call{name: "reply", args: `{"spoken":"You have a.md and b.md."}`})
@@ -488,7 +488,7 @@ func TestSessionFollowsThePersonAcrossConnectors(t *testing.T) {
 }
 
 // A destructive call runs only after a plain yes, exactly as proposed, and
-// the reply reports what really happened in a code-written line (D-047).
+// the reply reports what really happened in a code-written line (D-029).
 func TestDestructiveCallNeedsApproval(t *testing.T) {
 	mem, fs := memoryServer(t, "a.md", "b.md")
 	h := newHarness(t, mem)
@@ -548,7 +548,7 @@ func TestRepeatedReadIsNotRerun(t *testing.T) {
 	result, note := msgs[len(msgs)-2], msgs[len(msgs)-1]
 	// The cached result is replayed as the tool result; the refusal is harness
 	// text in its own message, so neither a transcript nor a later search sees
-	// it (D-060).
+	// it (D-042).
 	if result.Role != llm.RoleTool || strings.Contains(result.Content, "Same arguments") {
 		t.Fatalf("cached result = %+v, want the clean earlier output", result)
 	}
@@ -576,7 +576,7 @@ func TestWriteIsReportedUnderTheReply(t *testing.T) {
 }
 
 // A question asked on one connector can be answered on another: the
-// person key matches when neither the reply nor the channel does (D-045).
+// person key matches when neither the reply nor the channel does (D-027).
 func TestQuestionAnsweredFromAnotherConnector(t *testing.T) {
 	h := newHarness(t)
 	mail := &chat{}
@@ -595,8 +595,8 @@ func TestQuestionAnsweredFromAnotherConnector(t *testing.T) {
 // The reported failure: asked to clear reminders, the model called one read
 // 12 times, never tried the tool that would have done the job, and then said
 // there was nothing to clear. The repeat closes the tool so the loop can't
-// continue (D-051), and the turn still ends with a correct-looking answer, so
-// the user is not warned about it — the session keeps the record (D-055).
+// continue (D-033), and the turn still ends with a correct-looking answer, so
+// the user is not warned about it — the session keeps the record (D-037).
 func TestRepeatedReadClosesTheToolAndReportsIt(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
@@ -633,7 +633,7 @@ func TestRepeatedReadClosesTheToolAndReportsIt(t *testing.T) {
 }
 
 // Stopping early promotes the repeats that caused it, so the thin answer is
-// explained (D-055, D-057).
+// explained (D-037, D-039).
 func TestStallPromotesTheRepeatsThatCausedIt(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
@@ -658,7 +658,7 @@ func TestStallPromotesTheRepeatsThatCausedIt(t *testing.T) {
 }
 
 // Long honest work is not a loop: many distinct calls each returning something
-// new must not be cut off, which a call cap used to do (D-057).
+// new must not be cut off, which a call cap used to do (D-039).
 func TestManyProductiveCallsAreNotStopped(t *testing.T) {
 	mem, fs := memoryServer(t)
 	for i := 0; i < 20; i++ {
@@ -681,7 +681,7 @@ func TestManyProductiveCallsAreNotStopped(t *testing.T) {
 }
 
 // Widening a search that came back empty is the right next move, so the same
-// tool with different arguments always runs (D-051).
+// tool with different arguments always runs (D-033).
 func TestSameToolWithDifferentArgumentsIsNotBlocked(t *testing.T) {
 	h := newHarness(t, searchServer())
 	h.llm.script(
@@ -739,7 +739,7 @@ func searchServer() *mcpserver.Server {
 
 // A failed turn reaches the next one as what the person was shown: the
 // delivered reply already carries the failure block, so no separate note is
-// injected between turns (D-051, D-069).
+// injected between turns (D-033, D-060).
 func TestNextTurnSeesWhatFailedAsDelivered(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
@@ -769,7 +769,7 @@ func TestNextTurnSeesWhatFailedAsDelivered(t *testing.T) {
 }
 
 // A turn that sent nothing is recorded as code's account of it, so the next
-// turn still knows what failed (D-069).
+// turn still knows what failed (D-060).
 func TestTurnWithoutReplyRecordsWhatFailed(t *testing.T) {
 	h := newHarness(t)
 	h.llm.script(call{invalid: true}, call{invalid: true})
@@ -803,7 +803,7 @@ func TestHistoryHoldsTheDeliveredReplyNotTheReplyCall(t *testing.T) {
 
 // A fired reminder is the note coming due, not a question about the schedule:
 // the directive tells the model to say it, because it had been repeating the
-// confirmation it gave when the reminder was created (D-053).
+// confirmation it gave when the reminder was created (D-035).
 func TestTimerTurnIsBriefedToRemind(t *testing.T) {
 	h := newHarness(t)
 	h.llm.script(call{name: "reply", args: `{"spoken":"Time to leave for basketball with Damian."}`})
@@ -824,7 +824,7 @@ func TestTimerTurnIsBriefedToRemind(t *testing.T) {
 	for _, want := range []string{
 		"note you left yourself",
 		"the way a person reminds someone",
-		// It must know it can go and find the context the note left out (D-059).
+		// It must know it can go and find the context the note left out (D-041).
 		"search memory for the words in the note",
 	} {
 		if !strings.Contains(directive, want) {
@@ -847,7 +847,7 @@ func TestMessageTurnIsNotBriefedToRemind(t *testing.T) {
 }
 
 // A reminder lands long after the person last wrote, so it pings them. The ID
-// used is the connector's user ID from the inbound message (D-054).
+// used is the connector's user ID from the inbound message (D-036).
 func TestTimerReplyPingsTheUser(t *testing.T) {
 	h := newHarness(t)
 	pinger := &mentioningChat{}
@@ -896,7 +896,7 @@ type mentioningChat struct{ chat }
 func (c *mentioningChat) Mention(userID string) string { return "<@" + userID + ">" }
 
 // A loop must be findable in the logs by tag, with the counters that explain
-// it, not just a thin warning (D-059).
+// it, not just a thin warning (D-041).
 func TestStallIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()

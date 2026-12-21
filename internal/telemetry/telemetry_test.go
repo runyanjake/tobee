@@ -73,7 +73,7 @@ func TestContentTruncates(t *testing.T) {
 }
 
 // The tag is derived from the message, so it can never disagree with the text
-// beside it and no call site has to pass one (D-058).
+// beside it and no call site has to pass one (D-040).
 func TestMarker(t *testing.T) {
 	tests := []struct {
 		msg  string

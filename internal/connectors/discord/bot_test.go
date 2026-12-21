@@ -28,7 +28,7 @@ func host(t *testing.T) *mcphost.Host {
 }
 
 // Sending into the conversation being answered duplicates the reply, which
-// is delivered in code (D-035). Refused before any network call.
+// is delivered in code (D-017). Refused before any network call.
 func TestSendMessageRefusesCurrentConversation(t *testing.T) {
 	h := host(t)
 	ctx := scope.With(context.Background(), scope.UserScope{Connector: Name, Channel: "123", User: "u"})
@@ -54,7 +54,7 @@ func msg(content string) *discordgo.MessageCreate {
 	}}
 }
 
-// The rules that need no gateway lookup (D-050). selfID is the bot's user ID.
+// The rules that need no gateway lookup (D-032). selfID is the bot's user ID.
 func TestAddressedInMessage(t *testing.T) {
 	const self = "botid"
 
@@ -98,7 +98,7 @@ func TestAddressedInMessage(t *testing.T) {
 }
 
 // "@TOBEE" resolves to the bot's managed role, which never lands in
-// m.Mentions — the case that read as ambient before D-050.
+// m.Mentions — the case that read as ambient before D-032.
 func TestPingsRole(t *testing.T) {
 	own := map[string]bool{"role-tobee": true}
 	tests := []struct {
@@ -139,7 +139,7 @@ func TestInScopeAllowsDMsWhenAChannelIsConfigured(t *testing.T) {
 }
 
 // The ID we carry from an inbound message is the user snowflake, which is what
-// <@id> needs; the display name would not ping anyone (D-054).
+// <@id> needs; the display name would not ping anyone (D-036).
 func TestMentionUsesTheUserID(t *testing.T) {
 	b, err := New(Config{Token: "test"})
 	if err != nil {

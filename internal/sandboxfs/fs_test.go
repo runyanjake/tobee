@@ -19,7 +19,7 @@ func testFS(t *testing.T, files map[string]string) *FS {
 	return fs
 }
 
-// resolve is the security boundary (D-003): nothing may address outside Root.
+// resolve is the security boundary (D-002): nothing may address outside Root.
 func TestResolveRejectsEscapes(t *testing.T) {
 	fs := testFS(t, map[string]string{"ok.md": "fine"})
 	// A volume-qualified path only looks like one on Windows, so it is not in
@@ -37,7 +37,7 @@ func TestResolveRejectsEscapes(t *testing.T) {
 	}
 }
 
-// Searching is grep's job; this package only confines it (D-061).
+// Searching is grep's job; this package only confines it (D-043).
 func TestGrepModes(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)
@@ -84,7 +84,7 @@ func TestGrepModes(t *testing.T) {
 	}
 }
 
-// "shopping list" has to find shopping_list, in contents and in names (D-061).
+// "shopping list" has to find shopping_list, in contents and in names (D-043).
 func TestGrepLooseAndNames(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)
@@ -116,7 +116,7 @@ func TestGrepLooseAndNames(t *testing.T) {
 }
 
 // The model supplies typed options, never arguments: a pattern that looks like
-// a flag or a path is still only a pattern (D-061).
+// a flag or a path is still only a pattern (D-043).
 func TestGrepCannotSmuggleFlagsOrEscape(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)

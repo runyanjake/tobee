@@ -14,7 +14,7 @@ FROM builder AS lint
 RUN test -z "$(gofmt -l .)" || { echo "gofmt needed:" >&2; gofmt -l . >&2; exit 1; }
 RUN go vet ./...
 
-# --- test (CI-only). Search shells out to grep (D-061), so the suite has to
+# --- test (CI-only). Search shells out to grep (D-043), so the suite has to
 # run against the grep the runtime image ships, not the BusyBox one this base
 # comes with. Invoke explicitly: docker build --target test . ---
 FROM builder AS test
@@ -33,7 +33,7 @@ RUN TOBEE_GREP_BINS="$(command -v grep)" go test ./...
 # --- runtime image ---
 FROM alpine:3.20
 
-# Search shells out to grep (D-061). BusyBox provides a grep too and it has no
+# Search shells out to grep (D-043). BusyBox provides a grep too and it has no
 # -I, so the package alone is not enough: assert at build time that the grep
 # PATH resolves to really is GNU. The image is immutable, so an assertion here
 # fixes what the process will resolve at runtime without naming a path that

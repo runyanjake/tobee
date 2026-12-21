@@ -12,7 +12,7 @@ import (
 	"github.com/runyanjake/tobee/internal/telemetry"
 )
 
-// Turn is per-task state; nothing outlives it except what Await hands to the queue (D-036).
+// Turn is per-task state; nothing outlives it except what Await hands to the queue (D-018).
 type Turn struct {
 	Ctx          context.Context
 	Task         *taskqueue.Task
@@ -26,25 +26,25 @@ type Turn struct {
 
 	Reply string
 
-	// Await set means the runtime parks the task instead of replying (D-036);
-	// Pending is the tool call waiting on the user's approval, if that's why (D-047).
+	// Await set means the runtime parks the task instead of replying (D-018);
+	// Pending is the tool call waiting on the user's approval, if that's why (D-029).
 	Await   *mcpserver.Await
 	Pending *taskqueue.PendingCall
 
 	// Actions records every tool that changed something or reached outside,
-	// with its real outcome. Code renders them under the reply (D-047).
+	// with its real outcome. Code renders them under the reply (D-029).
 	Actions []Action
 
 	// Problems records what went wrong or was refused, including on reads,
 	// which produce no Action. Code renders them under the reply and the
 	// runtime saves them to the session, so a failed turn can't be reported
-	// as a clean one (D-051).
+	// as a clean one (D-033).
 	Problems []Problem
 
 	// Steps counts the model calls this turn spent.
 	Steps int
 
-	// Verbatim is appended to the reply by code, not restated by the model (D-030).
+	// Verbatim is appended to the reply by code, not restated by the model (D-014).
 	Verbatim []VerbatimBlock
 
 	// Reactions are cleared on success; on failure the trail stays.
@@ -86,7 +86,7 @@ func (t *Turn) AddRecovered(kind, tool, detail string) { t.problem(kind, tool, d
 
 // PromoteProblems makes every recorded problem visible. Called when the turn
 // runs out of steps: wasted steps that cost the answer are worth explaining,
-// even though each one on its own was recovered (D-055).
+// even though each one on its own was recovered (D-037).
 func (t *Turn) PromoteProblems() {
 	for i := range t.Problems {
 		t.Problems[i].Recovered = false
@@ -118,7 +118,7 @@ func (t *Turn) AddVerbatim(tool, body string) {
 	t.Verbatim = append(t.Verbatim, VerbatimBlock{Tool: tool, Body: body})
 }
 
-// Request is the user's words as their own message (D-029); a resume replays request, question, answer.
+// Request is the user's words as their own message (D-013); a resume replays request, question, answer.
 func (t *Turn) Request() []llm.Message {
 	if r := t.Task.Resume; r != nil {
 		return []llm.Message{

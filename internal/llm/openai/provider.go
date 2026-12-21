@@ -1,5 +1,5 @@
 // Package openai forces one tool choice via a response_format JSON Schema, not native
-// tools/tool_choice, which Ollama ignores (D-041).
+// tools/tool_choice, which Ollama ignores (D-023).
 package openai
 
 import (
@@ -114,7 +114,7 @@ func (p *Provider) Decide(ctx context.Context, msgs []llm.Message, tools []llm.T
 	return d, nil
 }
 
-// A native tool call is accepted too: still a structured choice, not salvaged text (D-025).
+// A native tool call is accepted too: still a structured choice, not salvaged text (D-012).
 func parseDecision(m responseMessage, tools []llm.ToolSpec) (llm.ToolCall, error) {
 	offered := make(map[string]bool, len(tools))
 	for _, t := range tools {

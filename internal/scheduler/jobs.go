@@ -75,7 +75,7 @@ func NewJobManager(store *JobStore) *JobManager {
 
 func (m *JobManager) Name() string { return "schedule" }
 
-// Load is idempotent. Missed one-shots are deleted, not fired (D-015).
+// Load is idempotent. Missed one-shots are deleted, not fired (D-009).
 func (m *JobManager) Load() error {
 	m.mu.Lock()
 	if m.loaded {
@@ -162,7 +162,7 @@ type JobPatch struct {
 
 // Update edits a pending job in place, keeping its id so the reminder the user
 // already knows about stays the same reminder. Without this the model answers
-// "change it to 1pm" with a second Create, leaving both to fire (D-063).
+// "change it to 1pm" with a second Create, leaving both to fire (D-045).
 func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	m.mu.Lock()
 	j, ok := m.jobs[id]
@@ -233,7 +233,7 @@ func (m *JobManager) List() []Job {
 
 // ForUser is the pending jobs one account created, soonest first. The pinned
 // reminder block is built from this, so the agent always knows what is
-// outstanding without spending a call on it (D-059).
+// outstanding without spending a call on it (D-041).
 func (m *JobManager) ForUser(user string) []Job {
 	if user == "" {
 		return nil
@@ -339,7 +339,7 @@ func (m *JobManager) fire(id string) {
 
 // formatPrompt frames a fire as the note tobee left itself, now due. The old
 // "[scheduled fire: …]" wording read as a status line, and the model answered
-// by describing the schedule instead of saying the thing (D-053).
+// by describing the schedule instead of saying the thing (D-035).
 func formatPrompt(j Job) string {
 	label := j.Name
 	if label == "" {

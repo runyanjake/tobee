@@ -1,5 +1,5 @@
 // Package discord is the Discord connector: an ingest source, a delivery
-// channel (with edits and reactions), and an MCP server, all in one Bot (D-035).
+// channel (with edits and reactions), and an MCP server, all in one Bot (D-017).
 package discord
 
 import (
@@ -204,7 +204,7 @@ func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) 
 var nameRe = regexp.MustCompile(`(?i)\btobee\b`)
 
 // isAddressed decides whether a message is for tobee and says which rule
-// admitted it (D-050). Cheap in-memory rules run before any lookup, so an
+// admitted it (D-032). Cheap in-memory rules run before any lookup, so an
 // ambient message costs nothing but a regex.
 func (b *Bot) isAddressed(s *discordgo.Session, m *discordgo.MessageCreate) (bool, string) {
 	selfID := s.State.User.ID
@@ -258,7 +258,7 @@ func repliesToUser(m *discordgo.MessageCreate, userID string) bool {
 
 // mentionsOwnRole catches "@TOBEE" resolving to the bot's integration-managed
 // role rather than its user: Discord sends <@&roleID>, which never appears in
-// m.Mentions, so this read as ambient chatter before D-050.
+// m.Mentions, so this read as ambient chatter before D-032.
 func (b *Bot) mentionsOwnRole(s *discordgo.Session, m *discordgo.MessageCreate, selfID string) bool {
 	if len(m.MentionRoles) == 0 || m.GuildID == "" {
 		return false
@@ -418,7 +418,7 @@ func (b *Bot) Edit(_ context.Context, to event.Address, messageID, text string) 
 
 // Mention is the ping Discord parses in message content. The ID we store is
 // the author's user snowflake (event.Actor.ID ← m.Author.ID), which is what
-// <@id> needs; the display name is not usable for this (D-054).
+// <@id> needs; the display name is not usable for this (D-036).
 func (b *Bot) Mention(userID string) string {
 	if strings.TrimSpace(userID) == "" {
 		return ""
@@ -444,7 +444,7 @@ func (b *Bot) React(_ context.Context, to event.Address, messageID, emoji string
 	return nil
 }
 
-// Server's tool is only for posting elsewhere; replies are delivered in code (D-035).
+// Server's tool is only for posting elsewhere; replies are delivered in code (D-017).
 func (b *Bot) Server(instructions string) *mcpserver.Server {
 	srv := mcpserver.New(Name, instructions)
 	srv.Add(mcpserver.Tool{
@@ -472,7 +472,7 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 				return "", fmt.Errorf("channel_id and text are required")
 			}
 			// The reply to this conversation is sent in code; a send here would
-			// deliver it twice (D-035).
+			// deliver it twice (D-017).
 			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == strings.TrimSpace(in.ChannelID) {
 				return "", fmt.Errorf("that is the current conversation; your reply is delivered automatically, so call reply instead")
 			}

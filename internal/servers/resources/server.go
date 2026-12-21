@@ -1,5 +1,5 @@
 // Package resources is the built-in "resources" MCP server: the model's one
-// read path to any server's MCP resources, routed by the host (D-042).
+// read path to any server's MCP resources, routed by the host (D-024).
 package resources
 
 import (

@@ -1,5 +1,5 @@
 // Package session keeps each person's recent conversation, across
-// connectors, until it goes idle (D-046). A session holds only what
+// connectors, until it goes idle (D-028). A session holds only what
 // happened — the person's messages, the tool calls made and their real
 // results, and the replies delivered — never the model's private chatter.
 // Idle sessions are handed to an archive function and dropped.
@@ -23,7 +23,7 @@ import (
 // maxToolResultBytes caps each tool result kept in a session.
 const maxToolResultBytes = 1000
 
-// Limits bound a session (D-069). Idle ends the conversation. History is how
+// Limits bound a session (D-060). Idle ends the conversation. History is how
 // much of it each turn is given. Live is how much is held before the oldest
 // exchanges move to the transcript, until the session is back under History:
 // what a turn can't be shown anyway is archived, the live file stays bounded,
@@ -46,9 +46,9 @@ type Exchange struct {
 }
 
 // Outcome is what was tried and what came of it, written by code from the
-// turn's own record (D-051). It goes to the transcript and to reflection.
+// turn's own record (D-033). It goes to the transcript and to reflection.
 // Later turns don't need it: the recorded reply already carries the action
-// lines and the failures the person was shown (D-069).
+// lines and the failures the person was shown (D-060).
 type Outcome struct {
 	Status   string   `json:"status"` // replied | no reply | parked
 	Steps    int      `json:"steps"`
@@ -57,7 +57,7 @@ type Outcome struct {
 }
 
 // Notable reports whether this outcome is worth recording: what was changed
-// counts as much as what failed (D-054).
+// counts as much as what failed (D-036).
 func (o *Outcome) Notable() bool {
 	return o != nil && (len(o.Acted) > 0 || len(o.Problems) > 0 || o.Status != "replied")
 }
@@ -86,7 +86,7 @@ type ArchivedFunc func(ctx context.Context, part *Session)
 // Store is safe for concurrent use. Each person's session has its own lock,
 // held across everything that reads or changes it, archiving included: a turn
 // that arrives while that person's session is being archived waits its turn
-// rather than racing it (D-069).
+// rather than racing it (D-060).
 type Store struct {
 	dir     string
 	lim     Limits
@@ -377,7 +377,7 @@ func (ex Exchange) Markdown() string {
 	}
 	// What was changed and what went wrong are both part of the record: a
 	// transcript that only shows the reply teaches the wrong lesson when the
-	// reply was wrong, and loses what was written (D-051, D-054).
+	// reply was wrong, and loses what was written (D-033, D-036).
 	if o := ex.Outcome; o.Notable() {
 		fmt.Fprintf(&b, "\n> outcome: %s after %d step%s\n", o.Status, o.Steps, plural(o.Steps))
 		for _, a := range o.Acted {

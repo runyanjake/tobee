@@ -24,7 +24,7 @@ type Actor struct {
 	ID   string `json:"id,omitempty"`
 	Name string `json:"name,omitempty"`
 	// Person is who the account belongs to across connectors, set by the
-	// ingest engine from the identity directory (D-045).
+	// ingest engine from the identity directory (D-027).
 	Person string `json:"person,omitempty"`
 }
 
@@ -45,7 +45,7 @@ type Event struct {
 	Received time.Time `json:"received"`
 }
 
-// ReplyKey matches a parked task's question to an event whose InReplyTo names it (D-036).
+// ReplyKey matches a parked task's question to an event whose InReplyTo names it (D-018).
 func ReplyKey(addr Address, msgID string) string {
 	return "reply:" + addr.Connector + ":" + addr.Channel + ":" + msgID
 }

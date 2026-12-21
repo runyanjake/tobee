@@ -45,7 +45,7 @@ func pinnedBlock(t *testing.T, h *mcphost.Host, ctx context.Context) string {
 }
 
 // What is waiting is context, not something to spend a call discovering. It is
-// derived from the job store, so there is no second copy to keep in step (D-059).
+// derived from the job store, so there is no second copy to keep in step (D-041).
 func TestPendingRemindersArePinned(t *testing.T) {
 	h, _, ctx := setup(t)
 
@@ -109,7 +109,7 @@ func TestCreateConfirmationNamesTheFireTime(t *testing.T) {
 
 // when renders a fire time the way the tools render it, so an assertion never
 // depends on the machine's zone. CI runs in a container with no TZ, where
-// time.Local is UTC and a hardcoded "1:00pm PDT" is "8:00pm UTC" (D-049).
+// time.Local is UTC and a hardcoded "1:00pm PDT" is "8:00pm UTC" (D-031).
 func when(t *testing.T, ts time.Time) string {
 	t.Helper()
 	return scheduler.FormatWhen(ts)
@@ -135,7 +135,7 @@ func createdID(t *testing.T, text string) string {
 // Asked to move a reminder, the model answered with a second reminders_create
 // and left both to fire — and the new one's prompt was the user's instruction
 // ("Change the reminder to 1pm instead of 3:30pm"), so the task text was lost
-// (D-063).
+// (D-045).
 func TestUpdateMovesAReminderInPlace(t *testing.T) {
 	h, _, ctx := setup(t)
 	first, moved := soon(0), soon(-150*time.Minute)
@@ -221,7 +221,7 @@ func TestUpdateRejectsBadInput(t *testing.T) {
 }
 
 // A second create for the same thing is refused in code, naming the id, so an
-// edit expressed as a create can't silently fork (D-054, D-063).
+// edit expressed as a create can't silently fork (D-036, D-045).
 func TestCreateRefusesADuplicateOfAPendingReminder(t *testing.T) {
 	h, _, ctx := setup(t)
 	first, second := soon(0), soon(-150*time.Minute)

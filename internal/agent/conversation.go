@@ -45,7 +45,7 @@ func (c *Conversation) Unrecord() {
 }
 
 // Bytes is the rough size of the conversation, used as a backstop against a
-// turn growing past the model's context window (D-057).
+// turn growing past the model's context window (D-039).
 func (c *Conversation) Bytes() int {
 	return llm.Size(c.Messages)
 }

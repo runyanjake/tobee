@@ -12,7 +12,7 @@ import (
 	"github.com/runyanjake/tobee/internal/telemetry"
 )
 
-// decide asks the model for its next tool call and logs only new messages, never the transcript (D-040).
+// decide asks the model for its next tool call and logs only new messages, never the transcript (D-022).
 func decide(ctx context.Context, model llm.Model, conv *Conversation, tools []llm.ToolSpec) (*llm.Decision, error) {
 	logNewMessages(ctx, conv)
 

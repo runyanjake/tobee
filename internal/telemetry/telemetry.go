@@ -1,5 +1,5 @@
 // Package telemetry tags every log record with a `cat` category so the reasoning
-// chain can be filtered on its own (D-040).
+// chain can be filtered on its own (D-022).
 package telemetry
 
 import (

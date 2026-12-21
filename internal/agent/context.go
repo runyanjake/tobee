@@ -17,7 +17,7 @@ type ContextHost interface {
 	Pinned(ctx context.Context) ([]mcphost.Pinned, error)
 }
 
-// ContextBuilder builds the system message, sent once per turn; phase directives ride in state templates (D-029).
+// ContextBuilder builds the system message, sent once per turn; phase directives ride in state templates (D-013).
 type ContextBuilder struct {
 	Host ContextHost // nil = no pinned resources and no servers
 
@@ -32,8 +32,8 @@ func (b *ContextBuilder) now() time.Time {
 	return time.Now()
 }
 
-// ComposeSystem renders pinned resources (D-042), <servers> (D-033), then the
-// per-turn <context>. Stable parts come first for prefix caching (D-017).
+// ComposeSystem renders pinned resources (D-024), <servers> (D-015), then the
+// per-turn <context>. Stable parts come first for prefix caching (D-010).
 func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event) string {
 	var sb strings.Builder
 
@@ -78,7 +78,7 @@ func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event) stri
 	return sb.String()
 }
 
-// Untrusted servers get a name and tool list only, never their instructions (D-038).
+// Untrusted servers get a name and tool list only, never their instructions (D-020).
 func renderServers(servers []mcphost.ServerInfo) string {
 	var sb strings.Builder
 	for _, s := range servers {

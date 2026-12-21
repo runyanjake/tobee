@@ -112,7 +112,7 @@ func TestLiveSessionArchivesItsOldestExchanges(t *testing.T) {
 }
 
 // A message arriving while the person's session is being archived waits for
-// the archive, then starts a new session whose file survives (D-069). Before
+// the archive, then starts a new session whose file survives (D-060). Before
 // the per-person lock, the archive removed the newer session's file.
 func TestRecordDuringArchiveIsKept(t *testing.T) {
 	dir := t.TempDir()
@@ -174,7 +174,7 @@ func TestFailedArchiveKeepsTheSession(t *testing.T) {
 }
 
 // What was archived goes to the consumer from the sweep, never from History,
-// so a turn never waits on reflection (D-069).
+// so a turn never waits on reflection (D-060).
 func TestArchivedPartsReachTheConsumerFromTheSweep(t *testing.T) {
 	var got []*Session
 	s, _ := Open(t.TempDir(), limits(time.Minute), func(*Session, []Exchange) (string, error) { return "t.md", nil })

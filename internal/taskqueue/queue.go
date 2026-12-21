@@ -1,5 +1,5 @@
-// Package taskqueue is the durable FIFO from ingest to the agent (D-034), and
-// holds parked tasks: a request and question, never a transcript (D-036).
+// Package taskqueue is the durable FIFO from ingest to the agent (D-016), and
+// holds parked tasks: a request and question, never a transcript (D-018).
 package taskqueue
 
 import (
@@ -43,7 +43,7 @@ type Resume struct {
 	Asked    time.Time    `json:"asked"`
 }
 
-// PendingCall is a tool call waiting on the user's approval (D-047). On
+// PendingCall is a tool call waiting on the user's approval (D-029). On
 // resume it runs exactly as proposed, or not at all.
 type PendingCall struct {
 	ID        string `json:"id"`

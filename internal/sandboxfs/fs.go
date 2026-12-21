@@ -1,5 +1,5 @@
 // Package sandboxfs is a filesystem confined to one root directory; it backs
-// memory and workspace areas. Paths escaping Root are rejected (D-003).
+// memory and workspace areas. Paths escaping Root are rejected (D-002).
 package sandboxfs
 
 import (
@@ -31,7 +31,7 @@ func NewFS(root string, maxFileSize int64) (*FS, error) {
 }
 
 // resolve is the security boundary: it rejects absolute, volume-qualified,
-// and ..-escaping paths so model input can never leave Root (D-003).
+// and ..-escaping paths so model input can never leave Root (D-002).
 func (m *FS) resolve(rel string) (string, error) {
 	if rel == "" {
 		return "", errors.New("empty path")
