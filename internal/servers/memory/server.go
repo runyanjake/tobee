@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runyanjake/tobee/internal/llm"
 	"github.com/runyanjake/tobee/internal/mcpserver"
 	"github.com/runyanjake/tobee/internal/sandboxfs"
 	"github.com/runyanjake/tobee/internal/scope"
+	"github.com/runyanjake/tobee/internal/session"
 )
 
 const (
@@ -621,16 +623,48 @@ func LinkIdentities(fs *sandboxfs.FS, people map[string][]string) {
 	}
 }
 
-// ArchiveTranscript writes a closed session into the person's reserved area,
-// where memory_grep and resources_read still reach it but no tool can change
-// it (D-055).
-func ArchiveTranscript(fs *sandboxfs.FS, person string, started time.Time, markdown string) error {
-	dir := scope.UserScope{Person: person, User: person}.Dir()
-	path := fmt.Sprintf("%s/%s/%s.md", dir, conversationsRoot, started.Local().Format("2006/01/02-1504"))
-	for i := 2; fs.Exists(path); i++ {
-		path = fmt.Sprintf("%s/%s/%s-%d.md", dir, conversationsRoot, started.Local().Format("2006/01/02-1504"), i)
+// ArchiveTranscript appends exchanges to the session's transcript in the
+// person's reserved area, where memory_grep and resources_read still reach it
+// but no tool can change it (D-055). A conversation is one file until the next
+// exchange would push it past the memory file cap; it then continues in the
+// next free name, which says so (D-069). Returns the file now being written.
+func ArchiveTranscript(fs *sandboxfs.FS, sess *session.Session, part []session.Exchange) (string, error) {
+	current, size := sess.Transcript, 0
+	if current != "" {
+		body, _ := fs.Read(current) // gone (an operator removed it) means it starts again
+		size = len(body)
 	}
-	return fs.Write(path, markdown)
+	for _, ex := range part {
+		entry := ex.Markdown()
+		if current == "" || !fits(fs, size+len(entry)) {
+			continued := current != ""
+			current = nextTranscriptPath(fs, sess.Person, sess.Started)
+			entry = sess.Header(continued) + entry
+			if !fits(fs, len(entry)) {
+				entry = llm.Clip(entry, int(fs.MaxFileSize)-len("…[truncated]"))
+			}
+			size = 0
+		}
+		if err := fs.Append(current, entry); err != nil {
+			return current, fmt.Errorf("memory: archive transcript: %w", err)
+		}
+		size += len(entry)
+	}
+	return current, nil
+}
+
+func fits(fs *sandboxfs.FS, n int) bool {
+	return fs.MaxFileSize <= 0 || int64(n) <= fs.MaxFileSize
+}
+
+func nextTranscriptPath(fs *sandboxfs.FS, person string, started time.Time) string {
+	dir := scope.UserScope{Person: person, User: person}.Dir()
+	stamp := started.Local().Format("2006/01/02-1504")
+	path := fmt.Sprintf("%s/%s/%s.md", dir, conversationsRoot, stamp)
+	for i := 2; fs.Exists(path); i++ {
+		path = fmt.Sprintf("%s/%s/%s-%d.md", dir, conversationsRoot, stamp, i)
+	}
+	return path
 }
 
 // readLessons renders the pinned lessons block, or nothing at all: a turn with

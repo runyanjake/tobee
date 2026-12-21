@@ -95,7 +95,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 - Don't build deferred features without discussing them first: vector search, exposing tobee as an MCP server, streaming replies, a non-OpenAI provider abstraction. See [GOALS.md](GOALS.md#non-goals--out-of-scope).
 - Anything pinned into the system prompt needs a hard cap in code, and a turn without a user pins nothing from memory (D-052, D-054). Give it a `PinPriority` below the system fragments' 1 if it changes per turn, so the stable prefix stays cacheable (D-017).
-- Before the agent can be expected to check whether it has done something already, the answer has to be in front of it: what exists goes in `<memory-files>`, what was done goes in the exchange's `Outcome`. Where a duplicate would be silent, refuse it in code (D-054).
+- Before the agent can be expected to check whether it has done something already, the answer has to be in front of it: what exists goes in `<memory-files>`, what was done goes in the action lines code writes under the reply, which the session records as delivered (D-069). Where a duplicate would be silent, refuse it in code (D-054).
 - A connector's user ID is what pings a person (`delivery.Mentioner`); the display name never is. Only replies the person isn't waiting for are addressed to them.
 - No backwards-compatibility shims or parallel old/new code paths. Pick one path.
 - Don't add an interface until a second implementation exists. There is one `sandboxfs.FS`. `agent.Strategy` (D-037) and `llm.Model` (D-041) are deliberate exceptions.
@@ -128,8 +128,10 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 - Tasks are processed one at a time on purpose (D-005). Don't parallelize consumption.
 - History is the person's session, recorded by code: user messages, tool calls with real results, and delivered replies (D-046). Don't store model drafts or summaries in it, and don't key it by channel or connector; key by person (D-045).
+- Every prompt budget is measured with `llm.Size` and derived from `llm.Window` (`LLM_CONTEXT_TOKENS`); don't add a byte constant that ignores the window (D-069). Anything that reads or changes a person's session holds that person's lock, and nothing slow (a model call) runs under it.
+- A strategy keeps its closing call out of the record with `Conversation.Unrecord`; the runtime records the delivered text, and nothing is injected between turns as a fake user message (D-069).
 - Anything the reply says happened must be backed by code: action lines come from real tool results, and destructive calls go through the code-written approval (D-047). Never make a prompt instruction the only guard against a false claim or a destructive action.
-- What went wrong is reported by code too. Record it on the turn with `AddProblem` (or `AddRecovered` when a retry fixed it) and let `renderReply` and the session outcome carry it; a nudge asking the model to admit a failure is not a guard (D-051).
+- What went wrong is reported by code too. Record it on the turn with `AddProblem` (or `AddRecovered` when a retry fixed it) and let `renderReply` carry it into the delivered reply, which is what the session records; a nudge asking the model to admit a failure is not a guard (D-051).
 - Text code puts in front of a person speaks as tobee, in the first person, about what it did — Reporter summaries, the failure block, action lines. Counts of connected things are operator detail and belong in `status_report`, not in a reply (D-053). Write the sentence where the fact is known, so `Problem.Detail` is already the finished line.
 - When the loop stops making progress, take the option away instead of asking it to stop: an identical repeat closes that tool for the turn by leaving it out of the schema (D-051).
 - New reasoning schemes implement `agent.Strategy` and are selected by `AGENT_STRATEGY` (D-037). The runtime owns scope, budget, delivery, and parking; a strategy only fills `Turn.Reply` or `Turn.Await`.
@@ -187,7 +189,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Documentation
 
-- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-069**.
+- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-070**.
 - Routine code changes don't need doc edits. Update docs when shape, contracts, or config change.
 
 ### Working with the user

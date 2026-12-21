@@ -57,11 +57,6 @@ const (
 	// for the closing reply rather than ending on a bare ❌. It is capped at a
 	// quarter of the budget, so a short budget still gets to do some work.
 	replyReserve = 15 * time.Second
-
-	// maxConversationBytes is a backstop, not a budget: without a call cap, a
-	// pathological turn could otherwise grow until the model's context
-	// window overflows.
-	maxConversationBytes = 192 * 1024
 )
 
 // Loop is the tool-calling agent loop (ReAct): each model call picks one
@@ -72,10 +67,14 @@ type Loop struct {
 	tools  *mcphost.Host
 	states *StateTemplates
 	out    *delivery.Router
+
+	// maxBytes is a backstop, not a budget: without a call cap, a
+	// pathological turn could otherwise grow past the model's context window.
+	maxBytes int
 }
 
-func NewLoop(model llm.Model, host *mcphost.Host, states *StateTemplates, out *delivery.Router) *Loop {
-	return &Loop{model: model, tools: host, states: states, out: out}
+func NewLoop(model llm.Model, host *mcphost.Host, states *StateTemplates, out *delivery.Router, window llm.Window) *Loop {
+	return &Loop{model: model, tools: host, states: states, out: out, maxBytes: window.PromptBytes()}
 }
 
 func (l *Loop) Name() string { return "react" }
@@ -144,6 +143,7 @@ func (l *Loop) Handle(t *Turn) {
 		conv.Append(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{call}})
 		switch call.Function.Name {
 		case replyTool:
+			conv.Unrecord() // the runtime records the reply as delivered
 			l.reply(sctx, t, call)
 			return
 		case planTool:
@@ -240,7 +240,7 @@ func (l *Loop) stalled(ctx context.Context, conv *Conversation, st *repeatState,
 	case st.stale >= maxStaleCalls:
 		return stop{"turn stalled", fmt.Sprintf(
 			"I made %d calls in a row that told me nothing new, so I stopped digging", st.stale)}
-	case conv.Bytes() > maxConversationBytes:
+	case conv.Bytes() > l.maxBytes:
 		return stop{"turn too large", "this turn got too large to keep working on, so it may be unfinished"}
 	}
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < reserve {

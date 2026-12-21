@@ -26,6 +26,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-10-07 | (working tree) | The `schedule` MCP server renamed to `reminders`, after "list all my reminders" spent six steps in status tools and answered with an operator report: nothing the model could see was called a reminder. The reminders and status prompts were rewritten — one had been discouraging the list tool, the other still promised D-064's removed verbatim rendering — and lessons are deduped so a recurring failure stops evicting distinct ones (D-065). |
 | 2026-10-07 | (working tree) | A pass over the decision log and the lessons file. Two copyable specimens removed from prompts — the reflect prompt's own example had been copied into `lessons.md` seven times, and the turn directive carried a specimen reminder — and reflection is now told to write nothing about repeating or varying calls, which is what the harness enforces and what the pinned lessons had been contradicting. Three active decision rows retired or corrected: D-001 and the D-027 stub removed as restatements, D-056 trimmed to what survived D-061, D-030's cost and D-060's tool name brought up to date (D-066). |
 | 2026-12-16 | (working tree) | `LLM_BACKEND` in the `Jenkinsfile` chooses between bundled Ollama and the host's shared llama.cpp server, each with its own compose file; `docker-compose.prod.yml` became `docker-compose.ollama.yml` (D-067). `AI_*` variables renamed to `LLM_*`, with `/v1` in the base URL and the model required (D-068). |
+| 2026-12-20 | (working tree) | Chat management pass (D-069): per-person session locks so archiving can't delete a newer session's file; reflection moved off the turn path to the sweep; live sessions archive their oldest exchanges into one transcript, continuing in a new file only at the 64 KiB cap (a long session used to fail to archive forever); all budgets derived from `LLM_CONTEXT_TOKENS` and measured with `llm.Size`, with `prompt_bytes` logged; the `<outcome>` user message dropped in favour of the delivered reply; the strategy marks its closing call unrecorded; tool results clipped on a rune boundary. |
 
 ## Major Refactors & Migrations
 
@@ -79,6 +80,8 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | D-009 | Replies go through the `Replies` table, not a `send.*` tool | D-035. The reply to the origin is still code; other sends are tools. |
 | D-012 (partial) | Tools catalogue is the last system-prompt fragment | D-033. Fragment ordering stands. |
 | D-012 (partial) | `main.go` reads and joins `prompts/system/*.md` | D-042. Now pinned resources of the `system` server. |
+| D-051 / D-054 (partial) | `<outcome>` injected into later turns as a user message after each notable exchange | D-069. The delivered reply's action lines and failure block carry it; `Outcome` stays in the transcript and reflection. |
+| D-046 (partial) | 16 KiB history and a 192 KiB turn backstop as fixed constants; one transcript written whole at idle close | D-069. Budgets come from `LLM_CONTEXT_TOKENS`; long sessions archive their oldest exchanges into the same transcript. |
 | D-019 (partial) | Workspace area list injected by `ContextBuilder` | D-033. Now part of the workspace server's instructions. |
 | D-027 (partial) | Absolutely no state across turns | D-036. Parked questions only. |
 | D-028 | Static hand-written `05-tools.md` catalogue | D-033. Server instructions plus `tools/list`. |
@@ -94,7 +97,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 - **Nothing makes the model choose the right tool.** In that same turn `reminders_cancel` was offered, needed no approval, and was never called. Closing a repeated tool ends the loop sooner but doesn't point at the tool that would have worked.
 - **Existing `lessons.md` files name tools that no longer exist.** The `schedule_*` rename (D-065) does not rewrite per-person lesson files or saved transcripts, so lines like "list the schedule for the id, then cancel it" persist. They refer to nothing, and the block is explicitly guidance rather than fact, but they are noise until they age past the cap or an operator edits the file. The same files may hold lessons that are actively wrong — one held "Vary the method when using similar tools", which is the tool-hopping that D-065 diagnosed.
 - **A wrong lesson is sticky.** A lesson the reflection pass gets wrong sits in every prompt for that person until it ages past the 1 KiB cap or a human edits `lessons.md` (D-052). Nothing validates a lesson against later turns.
-- **Reflection depends on a session closing.** Lessons are drawn at archive time, so a conversation that stays active never produces any, and a crash before the idle sweep loses them.
+- **Reflection depends on archiving.** Lessons are drawn when exchanges are archived — at idle close, or when a long session moves its oldest exchanges out (D-069) — and a crash before the sweep loses them.
 - **Lessons don't transfer between people** (D-052), so a second user re-learns the same thing.
 - **Planning is optional.** The model decides whether to call `plan`; a small model may skip it on multi-step work.
 - **A turn can now use the whole 2m.** With no call cap (D-057), one slow or thorough turn blocks the queue for the full budget, where twelve calls used to end it sooner.
@@ -109,7 +112,8 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 - **Coarse search reads whole files** (skipping anything over 1 MiB), so a large memory tree costs more per search than the old streaming scan.
 - **Serial throughput.** One turn at a time, up to 2m each. A full queue (256) rejects new events with an ERROR log, and the sender is not notified.
 - **At-least-once tasks.** A crash mid-turn replays the task on boot, which can repeat a reply or a side effect. A task is dropped after 2 attempts.
-- **Session history is bounded.** 16 KiB of the newest exchanges; a 10-minute gap ends the conversation by design (D-046).
+- **Session history is bounded.** A quarter of the prompt budget (10 KiB at the default window) of the newest exchanges; a 10-minute gap ends the conversation by design (D-046, D-069). Budgets are bytes estimated at 4 per token, not real token counts.
+- **Reflection queue is in memory.** Archived parts wait for the next sweep (≤30s) to be reflected on; a crash in between loses those lessons, not the transcript (D-069).
 - **Accounts must be linked by the operator** (`IDENTITY_<NAME>`) for a person to be recognized across connectors.
 - **Old memory files keep their date-stamped names** from before D-048 (e.g. `2026.07.20-index.md`); nothing renames them, and they show up in `<memory-files>` looking like duplicates of `INDEX.md`.
 - **The write guard is a heuristic.** It catches a directory over a file and sibling spelling variants; it won't catch `groceries.md` versus `shopping_list.md`, and it can refuse a genuinely new file whose name resembles an old one (D-054).

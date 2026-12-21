@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runyanjake/tobee/internal/llm"
 	"github.com/runyanjake/tobee/internal/mcphost"
 	"github.com/runyanjake/tobee/internal/sandboxfs"
 	"github.com/runyanjake/tobee/internal/scope"
 	resourcesserver "github.com/runyanjake/tobee/internal/servers/resources"
+	"github.com/runyanjake/tobee/internal/session"
 )
 
 func setup(t *testing.T) (*mcphost.Host, *sandboxfs.FS, context.Context) {
@@ -125,21 +127,55 @@ func TestLinkIdentitiesMovesLegacyFolder(t *testing.T) {
 func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 	fs, _ := sandboxfs.NewFS(t.TempDir(), 64*1024)
 	started := time.Date(2026, 9, 28, 23, 45, 0, 0, time.UTC)
+	ex := func(text string) session.Exchange {
+		return session.Exchange{At: started, Connector: "discord", Messages: []llm.Message{{Role: llm.RoleUser, Content: text}}}
+	}
+	// Two sessions started in the same minute get a file each.
 	for i := 0; i < 2; i++ {
-		if err := ArchiveTranscript(fs, "jake", started, "transcript"); err != nil {
+		if _, err := ArchiveTranscript(fs, &session.Session{Person: "jake", Started: started}, []session.Exchange{ex("hi")}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Named in local time, like every other time a person reads (D-049), and
 	// inside the reserved area, where no tool can change it (D-055).
 	stamp := started.Local().Format("2006/01/02-1504")
-	for _, p := range []string{
-		"users/jake/.tobee/conversations/" + stamp + ".md",
-		"users/jake/.tobee/conversations/" + stamp + "-2.md",
-	} {
+	first := "users/jake/.tobee/conversations/" + stamp + ".md"
+	for _, p := range []string{first, "users/jake/.tobee/conversations/" + stamp + "-2.md"} {
 		if !fs.Exists(p) {
 			t.Fatalf("missing %s", p)
 		}
+	}
+
+	// A later part of the same session joins its file rather than starting one.
+	sess := &session.Session{Person: "jake", Started: started, Transcript: first}
+	path, err := ArchiveTranscript(fs, sess, []session.Exchange{ex("later")})
+	if err != nil || path != first {
+		t.Fatalf("path = %q, err = %v; want %q", path, err, first)
+	}
+	if body, _ := fs.Read(first); strings.Count(body, "# Conversation") != 1 || !strings.Contains(body, "later") {
+		t.Fatalf("transcript = %q", body)
+	}
+}
+
+// A conversation that outgrows the memory file cap continues in the next file
+// instead of failing the archive forever (D-069).
+func TestArchiveTranscriptContinuesPastTheFileCap(t *testing.T) {
+	fs, _ := sandboxfs.NewFS(t.TempDir(), 1024)
+	sess := &session.Session{Person: "jake", Started: time.Now()}
+	var part []session.Exchange
+	for i := 0; i < 5; i++ {
+		part = append(part, session.Exchange{At: time.Now(), Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: strings.Repeat("x", 400)}}})
+	}
+	part = append(part, session.Exchange{At: time.Now(), Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: strings.Repeat("y", 4000)}}}) // alone bigger than the cap
+	path, err := ArchiveTranscript(fs, sess, part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := fs.Read(path)
+	if !strings.Contains(body, "(continued)") || len(body) > 1024 {
+		t.Fatalf("last file is %d bytes:\n%.200s", len(body), body)
 	}
 }
 

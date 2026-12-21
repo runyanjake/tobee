@@ -201,23 +201,30 @@ func main() {
 			return memoryserver.AppendLessons(memFS, person, lessons, time.Now())
 		})
 	}
-	sessions, err := session.Open(dataDir+"/sessions", mustDuration("SESSION_IDLE_TIMEOUT", 10*time.Minute),
-		func(sess *session.Session) error {
-			// The transcript is the durable record and its error retries the
-			// archive; reflection is best-effort and never blocks it.
-			if err := memoryserver.ArchiveTranscript(memFS, sess.Person, sess.Started, sess.Markdown()); err != nil {
-				return err
-			}
-			reflector.Reflect(ctx, sess)
-			return nil
-		})
+	// Every byte budget comes from the model's context window (D-069).
+	window := llm.Window{
+		ContextTokens: mustInt("LLM_CONTEXT_TOKENS", 12288),
+		MaxTokens:     mustInt("LLM_MAX_TOKENS", 2048),
+	}
+	sessions, err := session.Open(dataDir+"/sessions", session.Limits{
+		Idle:    mustDuration("SESSION_IDLE_TIMEOUT", 10*time.Minute),
+		History: window.HistoryBytes(),
+		Live:    window.PromptBytes(),
+	}, func(sess *session.Session, part []session.Exchange) (string, error) {
+		return memoryserver.ArchiveTranscript(memFS, sess, part)
+	})
 	if err != nil {
 		fatal("session: open failed", err)
 	}
+	// Reflection calls the model, so it runs from the session sweep, after
+	// archiving and outside every lock; a turn never waits on it (D-069).
+	sessions.OnArchived(reflector.Reflect)
+	slog.Info("session: limits", "context_tokens", window.ContextTokens,
+		"history_bytes", window.HistoryBytes(), "live_bytes", window.PromptBytes())
 
 	// --- Agent ----------------------------------------------------------------
 	ctxb := &agent.ContextBuilder{Host: host}
-	strategy := newStrategy(envOr("AGENT_STRATEGY", "react"), model, host, states, out)
+	strategy := newStrategy(envOr("AGENT_STRATEGY", "react"), model, host, states, out, window)
 	runtime := agent.NewRuntime(queue, ctxb, out, strategy, agent.Config{
 		TurnBudget: mustDuration("AGENT_TURN_BUDGET", 2*time.Minute),
 	}).WithSessions(sessions)
@@ -262,10 +269,10 @@ func newModel(name string) llm.Model {
 }
 
 // newStrategy builds the reasoning strategy named by AGENT_STRATEGY (D-037).
-func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent.StateTemplates, out *delivery.Router) agent.Strategy {
+func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent.StateTemplates, out *delivery.Router, window llm.Window) agent.Strategy {
 	switch name {
 	case "react":
-		return agent.NewLoop(model, host, states, out)
+		return agent.NewLoop(model, host, states, out, window)
 	default:
 		fatal("AGENT_STRATEGY: unknown strategy", fmt.Errorf("%q (known: react)", name))
 		return nil
