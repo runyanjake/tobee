@@ -23,6 +23,7 @@ func decide(ctx context.Context, model llm.Model, conv *Conversation, tools []ll
 	if d != nil {
 		telemetry.Log(ctx, slog.LevelInfo, telemetry.LLM, "agent: llm call",
 			"duration_ms", elapsed,
+			"prompt_bytes", conv.Bytes(),
 			"prompt_tokens", d.Usage.PromptTokens,
 			"completion_tokens", d.Usage.CompletionTokens,
 			"finish", d.Finish,

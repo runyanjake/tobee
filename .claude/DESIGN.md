@@ -151,11 +151,13 @@ flowchart LR
 
 - **Who:** a person, resolved from `IDENTITY_<NAME>=<connector>:<account>,…`. Linked accounts share one session and one memory tree, `users/<name>/`. Unlinked accounts keep `users/<connector>/<account>/`. At boot, linking moves an existing account folder to `users/<name>/`; if several exist, the first moves and the rest are logged for a manual merge.
 - **What:** each exchange's user messages, tool calls, and tool results (results truncated at 1,000 bytes), plus the reply as delivered. Model drafts and harness directives are not kept — including the loop's own notes, which ride in their own messages precisely so they stay out of the record (D-042).
-- **Injection:** the newest whole exchanges, up to 16 KiB, go between the system message and the new request.
+- **Injection:** the newest whole exchanges, up to a quarter of the prompt budget (10 KiB at the default `LLM_CONTEXT_TOKENS`), go between the system message and the new request (D-060).
 - **Expiry:** after `SESSION_IDLE_TIMEOUT` (default 10m) without a message, checked every 30s and on the person's next message. The session is written by code as a markdown transcript to `memory://user/.tobee/conversations/YYYY/MM/DD-HHMM.md`, then dropped. A failed archive is retried.
+- **Size (D-060):** a live session over the prompt budget (40 KiB at the default) moves its oldest exchanges to its transcript until it is back under the history share. The transcript path is kept on the session, so one conversation stays one file; only a transcript that would pass the 64 KiB memory file cap continues in the next free name, headed `(continued)`.
+- **Locking (D-060):** each person's session has its own lock, held across history, recording and archiving. A turn that arrives mid-archive waits for it; the archive can no longer delete a newer session's file. Reflection runs on the sweep's goroutine after archiving, outside every lock.
 - **Durability:** live sessions are saved to `data/sessions/<person>.json` on every exchange and reloaded at boot.
 - **Grounding:** the system prompt says earlier replies are only what was said; tool results and memory are facts. The session keeps real tool results, so later turns can check.
-- **Outcomes (D-033, D-036):** each exchange also carries a code-written `Outcome` — status, steps spent, the actions taken, and what failed. It is injected after that exchange as `<outcome status="…" steps="…">…</outcome>`, and recorded in the archived transcript as `> outcome:` / `> did:` / `> failed:` lines, whenever the turn *acted*, failed, or didn't reply. So a later turn can see it already saved a file, which is how the duplicate shopping list happened. This is the Reflexion record: what was tried, what worked, what didn't — all facts, no model-written lesson.
+- **Outcomes (D-033, D-036, D-060):** each exchange also carries a code-written `Outcome` — status, steps spent, the actions taken, and what failed — recorded in the archived transcript as `> outcome:` / `> did:` / `> failed:` lines and read by reflection. Later turns don't get it as a separate message: the recorded reply already ends with the action lines and failure block the person was shown, and a turn that sent nothing is recorded as `(no reply was sent)` plus the same lines. The strategy marks its closing call unrecorded (`Conversation.Unrecord`); the runtime records the delivered text.
 
 ## Tools (MCP)
 
@@ -244,7 +246,9 @@ Replying to the origin is never a tool, and the send tools refuse the current co
 | Turn wall-clock budget | 2m | `AGENT_TURN_BUDGET` |
 | Model calls per turn | unbounded | Ended by stalling or the clock, not a count (D-039) |
 | Consecutive calls returning nothing new | 3 | `agent.maxStaleCalls`, then one reply-only call |
-| Conversation size backstop | 192 KiB | `agent.maxConversationBytes` |
+| Context window | 12288 tokens | `LLM_CONTEXT_TOKENS`; bytes are estimated at `llm.BytesPerToken` (4) |
+| Conversation size backstop | (window − max tokens) × 4 = 40 KiB | `llm.Window.PromptBytes` |
+| Session history per turn / live session | 10 KiB / 40 KiB | `llm.Window.HistoryBytes` / `PromptBytes` (D-060) |
 | Reply reserve off the turn budget | 15s, capped at ¼ of the budget | `agent.replyReserve` |
 | Search block span | 40 lines | `sandboxfs.maxBlockLines` |
 | File size searched | 1 MiB | `sandboxfs.maxSearchFileSz` |

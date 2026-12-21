@@ -7,7 +7,7 @@ Every design decision currently in force, numbered in the order it was made. Cod
 - Rejected designs are in [DESIGN.md](DESIGN.md#rejected-alternatives). History is in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - The list was renumbered on 2026-12-20 to close gaps left by retired decisions. Commit messages from before that use the old numbers; the [old ID index](#old-id-index) maps them.
 
-The next free ID is **D-060**.
+The next free ID is **D-061**.
 
 ## Foundations
 
@@ -152,7 +152,7 @@ The next free ID is **D-060**.
 ### D-028 One live session per person
 *In force.* Each session holds the person's messages, tool calls with real results, and delivered replies. It is injected as history until `SESSION_IDLE_TIMEOUT`, then archived by code as a transcript.
 **Why:** follow-ups need the previous turn, and a record of what happened can't hallucinate the way a model-written summary did.
-**Cost:** up to 16 KiB of history per call, and a long idle gap loses context by design.
+**Cost:** history takes up to a quarter of the prompt budget (D-060), and a long idle gap loses context by design.
 
 ### D-029 Grounding is enforced in code
 *In force.* Every non-read call becomes an action line under the reply with its real outcome. A destructive call runs only after a plain yes to a code-written confirmation.
@@ -175,7 +175,7 @@ The next free ID is **D-060**.
 **Cost:** role and thread checks need cached lookups, and every DM is a turn.
 
 ### D-033 Problems are recorded in code
-*In force.* A turn records what went wrong (`Turn.Problems`). Unrecovered problems are shown under the reply, and all of them become the exchange's `Outcome`. A repeated call isn't re-run, and a tool refused twice is closed for the turn.
+*In force.* A turn records what went wrong (`Turn.Problems`). Unrecovered problems are shown under the reply, which is what the session records; all of them also go into the exchange's `Outcome`, kept in the transcript and read by reflection (D-060). A repeated call isn't re-run, and a tool refused twice is closed for the turn.
 **Why:** the model looped twelve times and then denied there was anything to do, and nothing contradicted it.
 **Cost:** a warning block on any turn with a problem, and a stuck loop still costs three steps.
 
@@ -190,7 +190,7 @@ The next free ID is **D-060**.
 **Cost:** Reporter wording lives in Go, next to the facts.
 
 ### D-036 What exists is context
-*In force.* `<memory-files>` pins the user's saved paths (capped). A write that would create a second home for something is refused. Outcomes are carried whenever a turn acted. A fired reminder pings its person.
+*In force.* `<memory-files>` pins the user's saved paths (capped). A write that would create a second home for something is refused. What a turn did is carried by the action lines in its recorded reply (D-060). A fired reminder pings its person.
 **Why:** tobee wrote a second shopping list because nothing showed it the first one.
 **Cost:** two capped pinned blocks, and the write guard can refuse a legitimately new file.
 
@@ -313,6 +313,11 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Why:** rekeying every store at once can strand a reminder or merge two users' memory.
 **Cost:** a slower boot on the migrating release, and the operator has to read the dry run.
 
+### D-060 Chat state is sized, locked and recorded one way each
+*In force.* **Size:** every prompt budget is measured with `llm.Size` and derived from `LLM_CONTEXT_TOKENS`. History gets a quarter of the prompt budget, and the turn backstop gets all of it. **Growth:** a live session over the prompt budget moves its oldest exchanges into its one transcript, which continues in a new file only at the 64 KiB memory cap. **Locking:** a per-person lock covers history, recording and archiving, and reflection runs from the sweep, never on a turn's path. **Recording:** the strategy marks its closing call unrecorded (`Conversation.Unrecord`), and the runtime records the delivered reply, action lines included. No `<outcome>` message is injected between turns.
+**Why:** fixed byte constants ignored the real context window; a long session could never be archived; archiving could delete a newer session's file; and the `<outcome>` message repeated what the reply already said.
+**Cost:** budgets are estimated at 4 bytes per token, not counted. Lessons waiting for the next sweep are lost in a crash.
+
 ## Old ID index
 
 Commits and notes from before 2026-12-20 use these numbers. Retired decisions were superseded entirely; their text is in git history (`git show 1f2f5c5:.claude/DECISIONS.md`, and `.claude/DESIGN.md` before this commit).
@@ -335,13 +340,15 @@ Commits and notes from before 2026-12-20 use these numbers. Retired decisions we
 | D-014 | D-008 | | D-040 | D-022 | | D-066 | D-048 |
 | D-015 | D-009 | | D-041 | D-023 | | D-067 | D-049 |
 | D-016 | retired → D-028 | | D-042 | D-024 | | D-068 | D-050 |
-| D-017 | D-010 | | D-043 | D-025 | | D-069 | D-051 |
-| D-018 | D-001 | | D-044 | D-026 | | D-070 | D-052 |
-| D-019 | D-011 | | D-045 | D-027 | | D-071 | D-053 |
-| D-020 | retired → D-025 | | D-046 | D-028 | | D-072 | D-054 |
-| D-021 | D-008 | | D-047 | D-029 | | D-073 | D-055 |
-| D-022 | retired → D-025 | | D-048 | D-030 | | D-074 | D-056 |
-| D-023 | retired → D-025 | | D-049 | D-031 | | D-075 | D-057 |
-| D-024 | retired → D-025 | | D-050 | D-032 | | D-076 | D-058 |
-| D-025 | D-012 | | D-051 | D-033 | | D-077 | D-059 |
+| D-017 | D-010 | | D-043 | D-025 | | D-069 | D-060 |
+| D-018 | D-001 | | D-044 | D-026 | | D-070 | — |
+| D-019 | D-011 | | D-045 | D-027 | | D-071 | — |
+| D-020 | retired → D-025 | | D-046 | D-028 | | D-072 | — |
+| D-021 | D-008 | | D-047 | D-029 | | D-073 | — |
+| D-022 | retired → D-025 | | D-048 | D-030 | | D-074 | — |
+| D-023 | retired → D-025 | | D-049 | D-031 | | D-075 | — |
+| D-024 | retired → D-025 | | D-050 | D-032 | | D-076 | — |
+| D-025 | D-012 | | D-051 | D-033 | | D-077 | — |
 | D-026 | retired → D-034 | | D-052 | D-034 | | | |
+
+D-069 is the chat-state decision merged from PR #1. The multi-user decisions were briefly drafted as D-069 to D-077 in PWS-108 before renumbering; they are D-051 to D-059.

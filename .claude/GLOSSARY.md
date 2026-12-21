@@ -34,7 +34,7 @@
 | **`_meta`** | MCP's per-request/result metadata field. tobee uses `tobee/scope` (request), `tobee/verbatim` (tool definition), and `tobee/await` (result), only with trusted servers. |
 | **Log category** | The `cat` attribute on every log record: `input`, `thinking`, `action`, `output`, `llm`, or `system` (D-022). |
 | **Problem** | `agent.Problem{Kind, Tool, Detail, Recovered}`: one thing that didn't work this turn. Unrecovered ones are rendered under the reply; all are saved to the session (D-033). |
-| **Outcome** | `session.Outcome`: a turn's code-written result — status, steps, actions, problems. Injected into later turns as `<outcome>` and kept in the archived transcript whenever the turn acted, failed, or didn't reply (D-033, D-036). |
+| **Outcome** | `session.Outcome`: a turn's code-written result — status, steps, actions, problems. Kept in the archived transcript and read by reflection whenever the turn acted, failed, or didn't reply; later turns see the delivered reply's action lines instead (D-033, D-036, D-060). |
 | **Closed tool** | A tool withdrawn from the decision schema for the rest of a turn after an identical repeat, so the loop cannot keep calling it (D-033). |
 | **Action line** | A code-written line under the reply for each non-read tool call this turn, e.g. `✅ memory_delete: deleted …` (D-029). |
 | **Approval** | The code-written "Confirm: <tool> <args>" question a destructive call waits on. Only a plain yes runs the call, exactly as proposed (D-029). |
