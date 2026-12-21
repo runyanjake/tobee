@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/runyanjake/tobee/internal/delivery"
@@ -116,26 +117,22 @@ func (r *Runtime) history(ev event.Event) []llm.Message {
 	return r.sessions.History(ev.Actor.Person, time.Now())
 }
 
-// record saves the finished exchange to the person's session. The final
-// reply call becomes the text the user actually received, so history holds
-// what was delivered, not what the model drafted (D-046). A parked turn is
-// recorded when its task finishes, with the question and answer inline.
+// record saves the finished exchange to the person's session. The strategy
+// leaves its closing call out of the record, and the text the user actually
+// received goes in its place, so history holds what was delivered, not what
+// the model drafted (D-046). A turn that sent nothing records code's own
+// account of what it did and what failed instead: that is all a later turn
+// needs to know about it (D-069). A parked turn is recorded when its task
+// finishes, with the question and answer inline.
 func (r *Runtime) record(t *Turn) {
 	if r.sessions == nil {
 		return
 	}
-	var msgs []llm.Message
-	for _, m := range t.Conversation.TurnMessages() {
-		if m.Role == llm.RoleAssistant && len(m.ToolCalls) == 1 && m.ToolCalls[0].Function.Name == replyTool {
-			continue
-		}
-		msgs = append(msgs, m)
-	}
 	reply := t.Reply
 	if reply == "" {
-		reply = "(no reply was sent)"
+		reply = strings.TrimSpace(noReply + "\n\n" + renderReply(replyArgs{}, nil, t.Actions, t.Problems))
 	}
-	msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Content: reply})
+	msgs := append(t.Conversation.TurnMessages(), llm.Message{Role: llm.RoleAssistant, Content: reply})
 	r.sessions.Record(t.Event.Actor.Person, session.Exchange{
 		At:        time.Now(),
 		Connector: t.Event.Origin.Connector,
@@ -145,6 +142,9 @@ func (r *Runtime) record(t *Turn) {
 		Outcome:   outcome(t),
 	})
 }
+
+// noReply stands in for the reply of a turn that sent nothing.
+const noReply = "(no reply was sent)"
 
 // outcome is the turn's own account of what it tried and what failed, written
 // from the records code kept, never from the model's words (D-051). The
@@ -170,7 +170,7 @@ func outcome(t *Turn) *session.Outcome {
 		}
 		o.Problems = append(o.Problems, line)
 	}
-	if !o.Notable() && len(o.Acted) == 0 {
+	if !o.Notable() {
 		return nil // a clean turn's messages already say everything
 	}
 	return o

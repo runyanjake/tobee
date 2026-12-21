@@ -92,6 +92,7 @@ func (c *chat) Send(_ context.Context, _ event.Address, text string) (string, er
 
 type harness struct {
 	sessions *session.Store
+	archived [][]session.Exchange // what the sessions archived, oldest first
 	out      *delivery.Router
 	loop     *Loop
 	llm      *scriptedLLM
@@ -120,17 +121,32 @@ func newHarness(t *testing.T, extra ...*mcpserver.Server) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loop := NewLoop(fake, host, states, out)
+	loop := NewLoop(fake, host, states, out, llm.Window{ContextTokens: 64 * 1024, MaxTokens: 2048})
 	q, err := taskqueue.Open(t.TempDir(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := session.Open(t.TempDir(), time.Hour, nil)
+	h := &harness{llm: fake, chat: ch, queue: q, out: out, loop: loop}
+	h.sessions, err = session.Open(t.TempDir(), session.Limits{Idle: time.Hour, History: 16 * 1024},
+		func(_ *session.Session, part []session.Exchange) (string, error) {
+			h.archived = append(h.archived, part)
+			return "transcript.md", nil
+		})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt := NewRuntime(q, &ContextBuilder{Host: host}, out, loop, Config{TurnBudget: 10 * time.Second}).WithSessions(sessions)
-	return &harness{llm: fake, chat: ch, queue: q, rt: rt, out: out, loop: loop, sessions: sessions}
+	h.rt = NewRuntime(q, &ContextBuilder{Host: host}, out, loop, Config{TurnBudget: 10 * time.Second}).WithSessions(h.sessions)
+	return h
+}
+
+// closeSession archives jake's session and returns what it held.
+func (h *harness) closeSession(t *testing.T) []session.Exchange {
+	t.Helper()
+	h.sessions.History("jake", time.Now().Add(2*time.Hour))
+	if len(h.archived) == 0 {
+		t.Fatal("nothing was archived")
+	}
+	return h.archived[len(h.archived)-1]
 }
 
 func (h *harness) runNext(t *testing.T, ev event.Event) *taskqueue.Task {
@@ -608,16 +624,11 @@ func TestRepeatedReadClosesTheToolAndReportsIt(t *testing.T) {
 		t.Fatalf("a recovered repeat was reported to the user:\n%s", sent)
 	}
 
-	// The record is kept for the session and for reflection.
-	msgs := h.sessions.History("jake", time.Now())
-	var outcome string
-	for _, m := range msgs {
-		if strings.HasPrefix(m.Content, "<outcome") {
-			outcome = m.Content
-		}
-	}
-	if !strings.Contains(outcome, "I kept calling status_quiet the same way (3 times)") {
-		t.Fatalf("the repeat was not recorded in the session:\n%s", outcome)
+	// The record is kept for the transcript and for reflection.
+	ex := h.closeSession(t)
+	if o := ex[0].Outcome; o == nil || !strings.Contains(strings.Join(o.Problems, "\n"),
+		"I kept calling status_quiet the same way (3 times)") {
+		t.Fatalf("the repeat was not recorded in the session: %+v", o)
 	}
 }
 
@@ -726,49 +737,67 @@ func searchServer() *mcpserver.Server {
 	return s
 }
 
-// A failed turn is carried into the next one as what was tried and what
-// failed, so the model doesn't repeat it (D-051).
-func TestSessionCarriesWhatFailed(t *testing.T) {
+// A failed turn reaches the next one as what the person was shown: the
+// delivered reply already carries the failure block, so no separate note is
+// injected between turns (D-051, D-069).
+func TestNextTurnSeesWhatFailedAsDelivered(t *testing.T) {
 	h := newHarness(t, statusServer())
 	h.llm.script(
 		call{name: "status_quiet", args: `{}`},
 		call{name: "status_quiet", args: `{}`},
-		call{name: "reply", args: `{"spoken":"Nothing to clear."}`},
+		call{name: "status_quiet", args: `{"window":"2h"}`},
+		call{name: "status_quiet", args: `{"window":"3h"}`},
+		call{name: "reply", args: `{"spoken":"Partly done."}`},
 	)
 	h.runNext(t, chatEvent("e1", "clear my reminders", ""))
 
 	h.llm.script(call{name: "reply", args: `{"spoken":"ok"}`})
 	h.runNext(t, chatEvent("e2", "try again", ""))
 
-	var outcome string
-	for _, m := range h.llm.requests[len(h.llm.requests)-1] {
+	req := h.llm.requests[len(h.llm.requests)-1]
+	for i, m := range req {
 		if strings.HasPrefix(m.Content, "<outcome") {
-			outcome = m.Content
+			t.Fatalf("an outcome note was injected: %q", m.Content)
 		}
-	}
-	if outcome == "" {
-		t.Fatalf("the next turn carried no outcome:\n%+v", h.llm.requests[len(h.llm.requests)-1])
-	}
-	for _, want := range []string{`status="replied"`, "steps=", "failed: I called status_quiet twice the same way"} {
-		if !strings.Contains(outcome, want) {
-			t.Fatalf("outcome missing %q:\n%s", want, outcome)
+		if m.Content == "try again" {
+			prev := req[i-1]
+			if prev.Role != llm.RoleAssistant || !strings.Contains(prev.Content, "⚠️ I didn't finish this cleanly") {
+				t.Fatalf("the turn before the request is %+v, want the delivered reply with its failures", prev)
+			}
 		}
 	}
 }
 
-// A clean turn carries no outcome: the messages already say everything.
-func TestCleanTurnCarriesNoOutcome(t *testing.T) {
+// A turn that sent nothing is recorded as code's account of it, so the next
+// turn still knows what failed (D-069).
+func TestTurnWithoutReplyRecordsWhatFailed(t *testing.T) {
 	h := newHarness(t)
-	h.llm.script(call{name: "reply", args: `{"spoken":"Hey."}`})
-	h.runNext(t, chatEvent("e1", "hey", ""))
+	h.llm.script(call{invalid: true}, call{invalid: true})
+	h.runNext(t, chatEvent("e1", "hello?", ""))
 
 	h.llm.script(call{name: "reply", args: `{"spoken":"ok"}`})
 	h.runNext(t, chatEvent("e2", "again", ""))
 
-	for _, m := range h.llm.requests[1] {
-		if strings.HasPrefix(m.Content, "<outcome") {
-			t.Fatalf("clean turn recorded an outcome: %s", m.Content)
+	var note string
+	for _, m := range h.llm.requests[len(h.llm.requests)-1] {
+		if m.Role == llm.RoleAssistant && strings.HasPrefix(m.Content, noReply) {
+			note = m.Content
 		}
+	}
+	if !strings.Contains(note, "couldn't put together a usable tool call") {
+		t.Fatalf("no-reply note = %q", note)
+	}
+}
+
+// The strategy's closing call is not recorded; the delivered text is, once.
+func TestHistoryHoldsTheDeliveredReplyNotTheReplyCall(t *testing.T) {
+	h := newHarness(t)
+	h.llm.script(call{name: "reply", args: `{"spoken":"Hey."}`})
+	h.runNext(t, chatEvent("e1", "hey", ""))
+
+	msgs := h.sessions.History("jake", time.Now())
+	if len(msgs) != 2 || msgs[1].Role != llm.RoleAssistant || msgs[1].Content != "Hey." || len(msgs[1].ToolCalls) != 0 {
+		t.Fatalf("history = %+v, want the request and the delivered reply", msgs)
 	}
 }
 
