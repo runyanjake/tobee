@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. There is no database and no vector store. Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
+tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. There is no database and no vector store (a SQLite store for users and per-user state is accepted, not built: D-070). Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
 
 ## Tech Stack & Tooling
 
@@ -93,6 +93,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Scope
 
+- tobee is becoming a multi-user live service: [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built), D-069–D-077, accepted but not built. New code must not add state keyed by anything but the user ID, must not add per-user env vars, and must not add a tool without an ownership rule for its arguments. Until a decision lands, the older row it supersedes still describes the running code.
 - Don't build deferred features without discussing them first: vector search, exposing tobee as an MCP server, streaming replies, a non-OpenAI provider abstraction. See [GOALS.md](GOALS.md#non-goals--out-of-scope).
 - Anything pinned into the system prompt needs a hard cap in code, and a turn without a user pins nothing from memory (D-052, D-054). Give it a `PinPriority` below the system fragments' 1 if it changes per turn, so the stable prefix stays cacheable (D-017).
 - Before the agent can be expected to check whether it has done something already, the answer has to be in front of it: what exists goes in `<memory-files>`, what was done goes in the exchange's `Outcome`. Where a duplicate would be silent, refuse it in code (D-054).
@@ -126,7 +127,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Agent loop
 
-- Tasks are processed one at a time on purpose (D-005). Don't parallelize consumption.
+- Tasks are processed one at a time on purpose (D-005). Don't parallelize consumption ad hoc: the accepted replacement is a worker pool with at most one turn per user (D-072).
 - History is the person's session, recorded by code: user messages, tool calls with real results, and delivered replies (D-046). Don't store model drafts or summaries in it, and don't key it by channel or connector; key by person (D-045).
 - Anything the reply says happened must be backed by code: action lines come from real tool results, and destructive calls go through the code-written approval (D-047). Never make a prompt instruction the only guard against a false claim or a destructive action.
 - What went wrong is reported by code too. Record it on the turn with `AddProblem` (or `AddRecovered` when a retry fixed it) and let `renderReply` and the session outcome carry it; a nudge asking the model to admit a failure is not a guard (D-051).
@@ -176,6 +177,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-068).
 - `.env` is the config surface. New variables go in `.env.example` with a one-line comment and are read in `cmd/tobee/main.go`. Anything the prod deploy needs also goes in `.env.prod.example` and the `Jenkinsfile`'s rendered env file.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-049).
+- Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-074, D-076). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 
 ### Git
@@ -187,7 +189,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Documentation
 
-- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-069**.
+- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-078**.
 - Routine code changes don't need doc edits. Update docs when shape, contracts, or config change.
 
 ### Working with the user

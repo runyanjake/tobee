@@ -84,6 +84,23 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | D-028 | Static hand-written `05-tools.md` catalogue | D-033. Server instructions plus `tools/list`. |
 | D-030 (partial) | `tools.Spec.Verbatim` registry flag | D-033. Now `tobee/verbatim` tool metadata. |
 
+### Pending supersessions (accepted 2026-12-20, PWS-108, not built)
+
+The old rows stay in DESIGN.md's Key Decisions table until the replacement lands. Then they move up into the table above.
+
+| ID | Was | Superseded by |
+|---|---|---|
+| D-005 | Single serial worker | D-072: worker pool, one turn per user |
+| D-013 | Memory keyed by person name or connector account | D-069, D-070: keyed by user ID, per-user DB handle |
+| D-045 | `IDENTITY_<NAME>` env linking | D-069, D-074: users table, provisioned by code |
+| D-049 | One instance time zone | D-073: per-user `timezone` |
+| D-034 (partial) | Per-source actor allowlists | D-071 |
+| D-035 (partial) | Send tools take any channel or allowlisted address | D-076 |
+| D-036 (partial) | Resume on reply key without actor; person key across connectors | D-071 |
+| D-038 (partial) | Server trust with no per-user grant | D-071 |
+| D-050 (partial) | `DISCORD_ALLOWED_USERS` | D-071, D-076 |
+| D-059 (partial) | Pending reminders keyed by connector account | D-069 |
+
 ## Known Limitations
 
 - **Protocol violations were `tool_choice` being ignored.** Found 2026-09-28: Ollama's OpenAI endpoint has no `tool_choice` field, so `required` was never enforced. D-041 replaces it with constrained decoding. Checked against LM Studio (Qwen3 27B: a greeting got a direct reply, a lookup made a real tool call, zero violations). Prod Ollama with `qwen2.5:7b` is not yet verified; see [GOALS.md](GOALS.md#current-operational-priorities).

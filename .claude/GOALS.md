@@ -32,7 +32,7 @@
 
 - **Operator:** the repo owner, who self-hosts one instance and edits prompts, env, and `data/` directly.
 - **End users:** Discord users who address the bot, and allowlisted email senders. The memory layout supports many users per instance (D-013). Scale is personal: one serial worker, no multi-tenant isolation beyond per-user memory trees.
-- TODO: State the intended user population explicitly (owner only, family/friends server, or broader).
+- **Direction (2026-12-20, PWS-108):** a multi-user live service. Users are created and configured (integrations, settings, feature flags) through a future web app, and every action passes a permission layer (D-069–D-077, accepted, not built).
 
 ## Operational Environment
 
@@ -69,9 +69,11 @@ Explicitly rejected:
 - Parsing tool calls the model wrote as text (D-025, `3e818f9`).
 - `workspace.delete`, `workspace.move`, `workspace.exec`. Adding any of these needs a new decision (D-019).
 - Prefix commands like `!memory.list` as a second control plane (D-007).
-- Parallel task processing, parallel (DAG) plan steps, and persisting a plan or transcript across restarts (D-005, D-020, D-036). A parked task keeps only the request and the question.
+- Parallel (DAG) plan steps, and persisting a plan or transcript across restarts (D-005, D-020, D-036). A parked task keeps only the request and the question.
 
 ## Current Operational Priorities
+
+0. **Multi-user platform** (D-069–D-077). Fix the cross-user reminder and resume-key bugs first, then the user store and migration, the permission layer, and the worker pool. Each is its own ticket.
 
 From the open questions in the former decision log and the latest commits (2026-10-06):
 
