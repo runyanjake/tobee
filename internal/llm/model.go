@@ -1,5 +1,5 @@
 // Package llm is the agent's only interface to a model: every call is a Decide that
-// chooses exactly one of the offered tools (D-041). Providers live in subpackages.
+// chooses exactly one of the offered tools (D-023). Providers live in subpackages.
 package llm
 
 import (

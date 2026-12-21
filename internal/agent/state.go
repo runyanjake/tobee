@@ -13,7 +13,7 @@ import (
 
 // StateData is the render context for prompts/state/*.md. Kind is the event's
 // kind, so the one turn directive can say what a timer means without a second
-// phase (D-043, D-053).
+// phase (D-025, D-035).
 type StateData struct {
 	Kind string
 }
@@ -78,7 +78,7 @@ func (s *StateTemplates) Render(name string, data StateData) (string, error) {
 	return buf.String(), nil
 }
 
-// RenderPhase wraps a template in <phase>, the boundary between harness directives and user text (D-029).
+// RenderPhase wraps a template in <phase>, the boundary between harness directives and user text (D-013).
 func (s *StateTemplates) RenderPhase(name string, data StateData) (string, error) {
 	body, err := s.Render(name, data)
 	if err != nil {

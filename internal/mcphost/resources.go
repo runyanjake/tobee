@@ -96,9 +96,9 @@ func (h *Host) Resources() []ResourceInfo {
 // Pinned reads every pinned resource of every trusted server, highest
 // priority first and then by server and URI, stopping at maxPinnedBytes.
 // Priority orders the system prompt, so text that never changes precedes text
-// that changes per turn and the stable prefix stays cacheable (D-017, D-042).
+// that changes per turn and the stable prefix stays cacheable (D-010, D-024).
 // Untrusted servers cannot pin: that would put third-party text in the system
-// prompt (D-038).
+// prompt (D-020).
 func (h *Host) Pinned(ctx context.Context) ([]Pinned, error) {
 	type ref struct {
 		c        *conn
@@ -141,7 +141,7 @@ func (h *Host) Pinned(ctx context.Context) ([]Pinned, error) {
 // ReadResource reads uri from the server that lists it or whose template
 // prefix matches it. A #L.. fragment selects line ranges and is handled here,
 // never sent on: MCP has no range parameter, so a server — ours or a third
-// party's — needs no knowledge of it (D-056).
+// party's — needs no knowledge of it (D-038).
 func (h *Host) ReadResource(ctx context.Context, uri string) (string, error) {
 	base, ranges, err := cutRanges(uri)
 	if err != nil {

@@ -51,7 +51,7 @@ func main() {
 	dataDir := envOr("DATA_DIR", "data")
 	promptsDir := envOr("PROMPTS_DIR", "prompts")
 
-	// --- Model (D-039, D-041) ----------------------------------------------
+	// --- Model (D-021, D-023) ----------------------------------------------
 	model := newModel(envOr("LLM_PROVIDER", "openai"))
 
 	// --- Storage ------------------------------------------------------------
@@ -59,7 +59,7 @@ func main() {
 	if err != nil {
 		fatal("memory: init failed", err)
 	}
-	// Search is real grep, run inside the sandbox (D-061). It has to exist at
+	// Search is real grep, run inside the sandbox (D-043). It has to exist at
 	// boot: a missing binary would otherwise surface as a failed tool call
 	// mid-turn, and BusyBox grep is close enough to fool a version check only.
 	sandboxfs.GrepBin = envOr("GREP_BIN", "grep")
@@ -181,7 +181,7 @@ func main() {
 	slog.Info("mcphost: catalog ready", "tools", len(host.ToolNames()))
 
 	// --- Prompts ------------------------------------------------------------
-	// One system prompt for every turn (D-029); server sections come from instructions (D-033).
+	// One system prompt for every turn (D-013); server sections come from instructions (D-015).
 	pinned, err := host.Pinned(ctx)
 	if err != nil {
 		slog.Error("prompts: pinned resources unreadable", "err", err)
@@ -194,7 +194,7 @@ func main() {
 
 	// --- Sessions ------------------------------------------------------------
 	// Opened after the prompts: closing a session can draw lessons from it,
-	// which needs the reflect template (D-052).
+	// which needs the reflect template (D-034).
 	var reflector *agent.Reflector
 	if envBool("AGENT_REFLECT", true) {
 		reflector = agent.NewReflector(model, states, func(person string, lessons []string) error {
@@ -239,7 +239,7 @@ func main() {
 	host.Close()
 }
 
-// newModel builds the LLM_PROVIDER backend; wire quirks stay inside it (D-041).
+// newModel builds the LLM_PROVIDER backend; wire quirks stay inside it (D-023).
 func newModel(name string) llm.Model {
 	switch name {
 	case "openai":
@@ -261,7 +261,7 @@ func newModel(name string) llm.Model {
 	}
 }
 
-// newStrategy builds the reasoning strategy named by AGENT_STRATEGY (D-037).
+// newStrategy builds the reasoning strategy named by AGENT_STRATEGY (D-019).
 func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent.StateTemplates, out *delivery.Router) agent.Strategy {
 	switch name {
 	case "react":
@@ -283,7 +283,7 @@ func fatal(msg string, err error) {
 	os.Exit(1)
 }
 
-// setupLogging applies LOG_FORMAT, LOG_LEVEL, and LOG_CONTENT_LIMIT (D-040).
+// setupLogging applies LOG_FORMAT, LOG_LEVEL, and LOG_CONTENT_LIMIT (D-022).
 func setupLogging() {
 	raw := strings.TrimSpace(os.Getenv("LOG_LEVEL"))
 	level, levelErr := parseLogLevel(raw)

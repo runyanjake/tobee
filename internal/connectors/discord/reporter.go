@@ -59,7 +59,7 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	full.WriteString("Waiting: —\n")
 
 	// Being connected with nothing to show is not news; say what was handled,
-	// or that the connection is down (D-053).
+	// or that the connection is down (D-035).
 	var summary string
 	switch {
 	case !connected:

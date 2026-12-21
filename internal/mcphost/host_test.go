@@ -102,7 +102,7 @@ func TestCallResults(t *testing.T) {
 }
 
 // An untrusted server gets no scope and cannot claim verbatim output or
-// pause the task (D-038).
+// pause the task (D-020).
 func TestUntrustedServerIsSandboxed(t *testing.T) {
 	h := New()
 	t.Cleanup(h.Close)

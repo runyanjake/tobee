@@ -42,7 +42,7 @@ func failedSession() *session.Session {
 	}
 }
 
-// A closed session that failed produces lessons for the next one (D-052),
+// A closed session that failed produces lessons for the next one (D-034),
 // drawn only from what code recorded.
 func TestReflectSavesLessonsFromFailures(t *testing.T) {
 	r, fake, saved := reflector(t, call{

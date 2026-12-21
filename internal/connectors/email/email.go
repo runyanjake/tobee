@@ -1,5 +1,5 @@
 // Package email is the IMAP/SMTP connector. Mail admits third-party text, so
-// both directions are allowlisted in code (D-038).
+// both directions are allowlisted in code (D-020).
 package email
 
 import (
@@ -167,7 +167,7 @@ func (m *Mailbox) Server(instructions string) *mcpserver.Server {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", fmt.Errorf("invalid args: %w", err)
 			}
-			// The reply to the current sender is sent in code (D-035).
+			// The reply to the current sender is sent in code (D-017).
 			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == normalize(in.To) {
 				return "", fmt.Errorf("that is the current sender; your reply is delivered automatically, so call reply instead")
 			}

@@ -10,7 +10,7 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 )
 
-// MetaKey is sent only to trusted servers (D-038).
+// MetaKey is sent only to trusted servers (D-020).
 const MetaKey = "tobee/scope"
 
 // Channel and Thread are routing hints only; Key and Dir stay user-only and
@@ -18,7 +18,7 @@ const MetaKey = "tobee/scope"
 type UserScope struct {
 	Connector string `json:"connector"`
 	User      string `json:"user,omitempty"`
-	Person    string `json:"person,omitempty"` // connector-independent owner (D-045)
+	Person    string `json:"person,omitempty"` // connector-independent owner (D-027)
 	UserName  string `json:"userName,omitempty"`
 	Channel   string `json:"channel"`
 	Thread    string `json:"thread,omitempty"`

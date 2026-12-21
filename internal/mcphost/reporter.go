@@ -44,7 +44,7 @@ func (r hostReporter) Render(_ context.Context, _ time.Time) (string, string) {
 	full.WriteString("Done: —\nWaiting: —\n")
 
 	// The summary is read by a person, so it reports what was done, not what
-	// is plugged in: server inventory belongs in status_report (D-053).
+	// is plugged in: server inventory belongs in status_report (D-035).
 	summary := ""
 	switch {
 	case calls == 0:

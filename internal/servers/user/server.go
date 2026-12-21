@@ -1,5 +1,5 @@
 // Package user is the built-in "user" MCP server; ask sends a clarifying question
-// and parks the task until the user answers (D-036).
+// and parks the task until the user answers (D-018).
 package user
 
 import (

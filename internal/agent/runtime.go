@@ -28,7 +28,7 @@ type Config struct {
 	TurnBudget time.Duration // wall-clock cap per turn
 }
 
-// Runtime runs one task at a time (D-005); only parked questions persist across tasks.
+// Runtime runs one task at a time (D-003); only parked questions persist across tasks.
 type Runtime struct {
 	queue    *taskqueue.Queue
 	ctxb     *ContextBuilder
@@ -45,7 +45,7 @@ func NewRuntime(queue *taskqueue.Queue, ctxb *ContextBuilder, out *delivery.Rout
 	return &Runtime{queue: queue, ctxb: ctxb, out: out, strategy: strategy, cfg: cfg}
 }
 
-// WithSessions gives each person's turns the recent conversation (D-046).
+// WithSessions gives each person's turns the recent conversation (D-028).
 func (r *Runtime) WithSessions(s *session.Store) *Runtime {
 	r.sessions = s
 	return r
@@ -71,7 +71,7 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 
 	ev := task.Event
 	ctx = scope.With(ctx, scope.FromEvent(ev))
-	// Every record from here to turn end carries the task ID (D-040).
+	// Every record from here to turn end carries the task ID (D-022).
 	ctx = telemetry.With(ctx, "task", task.ID)
 	log := telemetry.Logger(ctx)
 
@@ -118,7 +118,7 @@ func (r *Runtime) history(ev event.Event) []llm.Message {
 
 // record saves the finished exchange to the person's session. The final
 // reply call becomes the text the user actually received, so history holds
-// what was delivered, not what the model drafted (D-046). A parked turn is
+// what was delivered, not what the model drafted (D-028). A parked turn is
 // recorded when its task finishes, with the question and answer inline.
 func (r *Runtime) record(t *Turn) {
 	if r.sessions == nil {
@@ -147,7 +147,7 @@ func (r *Runtime) record(t *Turn) {
 }
 
 // outcome is the turn's own account of what it tried and what failed, written
-// from the records code kept, never from the model's words (D-051). The
+// from the records code kept, never from the model's words (D-033). The
 // session carries it into later turns and into the archived transcript.
 func outcome(t *Turn) *session.Outcome {
 	o := &session.Outcome{Status: "replied", Steps: t.Steps}
@@ -178,7 +178,7 @@ func outcome(t *Turn) *session.Outcome {
 
 // addressUser pings the person when the reply arrives out of the blue. A
 // reminder lands minutes or hours after they last wrote, so it has to get
-// their attention; an answer to something they just asked does not (D-054).
+// their attention; an answer to something they just asked does not (D-036).
 // Connectors with no mention syntax are left alone.
 func (r *Runtime) addressUser(t *Turn) {
 	if t.Reply == "" || t.Event.Kind != event.KindTimer {

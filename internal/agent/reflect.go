@@ -13,7 +13,7 @@ import (
 )
 
 // lessonsTool is the reflector's only offered tool, so the answer is a
-// schema-constrained choice like every other model call (D-041).
+// schema-constrained choice like every other model call (D-023).
 const lessonsTool = "lessons"
 
 var lessonsSchema = json.RawMessage(`{
@@ -30,7 +30,7 @@ var lessonsSchema = json.RawMessage(`{
 }`)
 
 // Reflector turns a closed session's failures into lessons for the next one
-// (D-052). It is the only model call outside a turn, it runs on a session
+// (D-034). It is the only model call outside a turn, it runs on a session
 // that actually failed, and it sees only what code recorded — never the
 // model's own earlier chatter.
 type Reflector struct {
@@ -95,7 +95,7 @@ func (r *Reflector) Reflect(ctx context.Context, sess *session.Session) {
 
 // failureFacts is the request and the recorded outcome of every turn that went
 // wrong, and nothing else: the reflection is grounded in what code saw, not in
-// what the model said at the time (D-051).
+// what the model said at the time (D-033).
 func failureFacts(sess *session.Session) string {
 	var b strings.Builder
 	for _, ex := range sess.Exchanges {

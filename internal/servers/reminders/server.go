@@ -17,7 +17,7 @@ import (
 )
 
 // The pinned block changes whenever a reminder is set or fires, so it sits
-// below the memory blocks and well below the static prompt (D-017).
+// below the memory blocks and well below the static prompt (D-010).
 const (
 	pendingURI      = "schedule://pending"
 	pendingPriority = 0.4
@@ -29,7 +29,7 @@ func New(instructions string, m *scheduler.JobManager) *mcpserver.Server {
 
 	// What is outstanding is context, not something to spend a call
 	// discovering. Derived from the job store on every read, so there is no
-	// second copy to keep in step (D-059).
+	// second copy to keep in step (D-041).
 	srv.AddResource(mcpserver.Resource{
 		URI:         pendingURI,
 		Name:        "pending",
@@ -147,7 +147,7 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 		// A second reminder for something already scheduled is nearly always an
 		// edit the model expressed as a create, which leaves both to fire.
 		// Refuse it here and name the id, the way a duplicate memory write is
-		// refused (D-054, D-063).
+		// refused (D-036, D-045).
 		if s.User != "" {
 			if clash, ok := duplicatePending(m.ForUser(s.User), j.Prompt); ok {
 				when := clash.Cron
@@ -163,7 +163,7 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 		if err != nil {
 			return "", err
 		}
-		// This line is what the user sees under the reply (D-047), so it says
+		// This line is what the user sees under the reply (D-029), so it says
 		// the fire time the way a clock does, in the local zone.
 		if created.IsRecurring() {
 			return fmt.Sprintf("scheduled %s (cron %s)", created.ID, created.Cron), nil
@@ -238,7 +238,7 @@ const minDuplicatePrompt = 10
 // test is deliberately narrow — equal once case, punctuation and spacing are
 // ignored, or one wholly contained in the other — because refusing a genuinely
 // new reminder costs more than letting a near-duplicate through. A refusal is
-// per argument set, so a reworded prompt still goes through (D-063).
+// per argument set, so a reworded prompt still goes through (D-045).
 func duplicatePending(pending []scheduler.Job, prompt string) (scheduler.Job, bool) {
 	want := normalizePrompt(prompt)
 	if len(want) < minDuplicatePrompt {

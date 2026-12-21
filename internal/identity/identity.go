@@ -1,6 +1,6 @@
 // Package identity links connector accounts to one person, so sessions,
 // memory, and parked questions follow a user across Discord, email, and
-// whatever comes next (D-045).
+// whatever comes next (D-027).
 package identity
 
 import (

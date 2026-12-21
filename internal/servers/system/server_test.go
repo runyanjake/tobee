@@ -9,7 +9,7 @@ import (
 	"github.com/runyanjake/tobee/internal/mcphost"
 )
 
-// Filename order is the system prompt's order (D-012), and edits apply
+// Filename order is the system prompt's order (D-006), and edits apply
 // on the next read without a restart.
 func TestPinsPromptFilesInOrder(t *testing.T) {
 	dir := t.TempDir()

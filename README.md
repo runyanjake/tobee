@@ -58,7 +58,7 @@ flowchart LR
 - Dev points at LM Studio on the host instead of the bundled Ollama container.
 - Prod can use the host's shared llama.cpp server instead of Ollama: see [Choosing the LLM backend](#choosing-the-llm-backend).
 
-Architecture, the turn lifecycle, trust rules, and decisions are in [.claude/DESIGN.md](.claude/DESIGN.md).
+Architecture, the turn lifecycle, and trust rules are in [.claude/DESIGN.md](.claude/DESIGN.md); decisions are in [.claude/DECISIONS.md](.claude/DECISIONS.md).
 
 ## Local Dev Prerequisites
 
@@ -152,7 +152,7 @@ docker compose -f docker-compose.ollama.yml up -d --build   # waits for Ollama h
 
 In Jenkins, set `LLM_BACKEND` in the `Jenkinsfile`; it picks the rest. By hand, set `LLM_BASE_URL` and `LLM_MODEL` in `.env.prod` and use the matching compose file, adding `--remove-orphans` when switching so the other backend's containers are removed. The `ollama-models` volume is kept.
 
-On the shared `llm-server`, the model needs at least 12288 tokens of context (`ctx-size`; 16384 recommended) because llama.cpp rejects an oversized prompt with a 400. Use a model that chooses tools well: Qwen2.5 7B answered a greeting in one call where Llama 3.1 8B looped until the turn stalled (D-067). It keeps one model loaded at a time, so tobee's first call after another app used a different model waits for a reload.
+On the shared `llm-server`, the model needs at least 12288 tokens of context (`ctx-size`; 16384 recommended) because llama.cpp rejects an oversized prompt with a 400. Use a model that chooses tools well: Qwen2.5 7B answered a greeting in one call where Llama 3.1 8B looped until the turn stalled (D-049). It keeps one model loaded at a time, so tobee's first call after another app used a different model waits for a reload.
 
 Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → backend preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
 

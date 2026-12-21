@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. There is no database and no vector store (a SQLite store for users and per-user state is accepted, not built: D-070). Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
+tobee is a self-hosted personal AI assistant, written in Go as one long-running process. It is an MCP host. Input comes from pluggable ingest sources (Discord, email, its own scheduled jobs, MCP resource notifications) through a durable task queue. A single serial runtime runs each task through a reasoning strategy (today: a tool-calling agent loop that ends when the model calls `reply`) against an LLM behind the `llm.Model` interface, where every call is a schema-constrained choice of one tool. Every tool, built-in or third-party, is served by an MCP server. The reply goes back to where the event came from. Everything it remembers is plain text under `data/`. There is no database and no vector store (a SQLite store for users and per-user state is accepted, not built: D-052). Each person, linked across connectors, has one live session of recent exchanges, which is archived to memory as a transcript after inactivity.
 
 ## Tech Stack & Tooling
 
@@ -14,9 +14,9 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
   - `github.com/joho/godotenv` v1.5.1
   - `github.com/robfig/cron/v3` v3.0.1
 - **Package manager:** Go modules. There is no Makefile, task runner, or external linter config.
-- **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-039, D-041).
+- **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-021, D-023).
   - Dev: LM Studio on the host (`docker-compose.yml`, `host.docker.internal:1234`).
-  - Prod: Ollama container with an Nvidia GPU (`docker-compose.ollama.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-067).
+  - Prod: Ollama container with an Nvidia GPU (`docker-compose.ollama.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-049).
 - **Container images:** build on `golang:1.25-alpine`, run on `alpine:3.20`.
 - **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain.
 
@@ -40,10 +40,10 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
 | `internal/sandboxfs/` | Path-sandboxed filesystem backing memory and workspace areas. |
 | `internal/workspace/` | Parses `WORKSPACE_AREA_*` env vars into sandboxed areas. |
 | `internal/scope/` | Per-turn user/channel scope on `context.Context` and in MCP `_meta`. |
-| `internal/telemetry/` | Log categories and correlation (D-040). |
-| `internal/identity/` | Links connector accounts to one person (D-045). |
-| `internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-046). |
-| `prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-042). |
+| `internal/telemetry/` | Log categories and correlation (D-022). |
+| `internal/identity/` | Links connector accounts to one person (D-027). |
+| `internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-028). |
+| `prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-024). |
 | `prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
 | `prompts/state/` | `turn.md`: the one directive appended after the user's message. |
 | `static/images/` | Cat photos. Not referenced by code. |
@@ -71,7 +71,7 @@ go build ./cmd/tobee
 # Test
 go test ./...
 
-# Search runs a real grep (D-061), so its behaviour depends on which grep is
+# Search runs a real grep (D-043), so its behaviour depends on which grep is
 # installed. Replay the battery against a specific binary — this is how to
 # check a deployment target, and a binary named here must pass, not skip:
 TOBEE_GREP_BINS=/usr/bin/grep go test ./internal/sandboxfs/ -run Conformance -v
@@ -93,14 +93,14 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Scope
 
-- tobee is becoming a multi-user live service: [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built), D-069–D-077, accepted but not built. New code must not add state keyed by anything but the user ID, must not add per-user env vars, and must not add a tool without an ownership rule for its arguments. Until a decision lands, the older row it supersedes still describes the running code.
+- tobee is becoming a multi-user live service: [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built), D-051–D-059, accepted but not built. New code must not add state keyed by anything but the user ID, must not add per-user env vars, and must not add a tool without an ownership rule for its arguments. Until a decision lands, the older row it supersedes still describes the running code.
 - Don't build deferred features without discussing them first: vector search, exposing tobee as an MCP server, streaming replies, a non-OpenAI provider abstraction. See [GOALS.md](GOALS.md#non-goals--out-of-scope).
-- Anything pinned into the system prompt needs a hard cap in code, and a turn without a user pins nothing from memory (D-052, D-054). Give it a `PinPriority` below the system fragments' 1 if it changes per turn, so the stable prefix stays cacheable (D-017).
-- Before the agent can be expected to check whether it has done something already, the answer has to be in front of it: what exists goes in `<memory-files>`, what was done goes in the exchange's `Outcome`. Where a duplicate would be silent, refuse it in code (D-054).
+- Anything pinned into the system prompt needs a hard cap in code, and a turn without a user pins nothing from memory (D-034, D-036). Give it a `PinPriority` below the system fragments' 1 if it changes per turn, so the stable prefix stays cacheable (D-010).
+- Before the agent can be expected to check whether it has done something already, the answer has to be in front of it: what exists goes in `<memory-files>`, what was done goes in the exchange's `Outcome`. Where a duplicate would be silent, refuse it in code (D-036).
 - A connector's user ID is what pings a person (`delivery.Mentioner`); the display name never is. Only replies the person isn't waiting for are addressed to them.
 - No backwards-compatibility shims or parallel old/new code paths. Pick one path.
-- Don't add an interface until a second implementation exists. There is one `sandboxfs.FS`. `agent.Strategy` (D-037) and `llm.Model` (D-041) are deliberate exceptions.
-- Don't add parsers that recover tool calls the model wrote as text, and don't accept prose where a phase requires a tool call (D-025). A salvage parser was built and reverted in `3e818f9`.
+- Don't add an interface until a second implementation exists. There is one `sandboxfs.FS`. `agent.Strategy` (D-019) and `llm.Model` (D-023) are deliberate exceptions.
+- Don't add parsers that recover tool calls the model wrote as text, and don't accept prose where a phase requires a tool call (D-012). A salvage parser was built and reverted in `3e818f9`.
 
 ### Go style
 
@@ -109,63 +109,63 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - Wrap errors at package boundaries: `fmt.Errorf("<context>: %w", err)`.
 - Log with `log/slog` using structured fields. Prefix messages with the subsystem: `"agent: …"`, `"discord: …"`, `"jobs: …"`.
 - Log prefixes for the new layers: `"ingest: …"`, `"taskqueue: …"`, `"mcphost: …"`, `"mcpserver: …"`, `"email: …"`.
-- Every line opens with a `[TAG]` the handler derives from the message, so write messages as `"<subsystem>: <short event>"` and the tag follows (D-058). Keep the event to three words or fewer, or the tag gets cut. Don't pass a tag.
-- A way for the loop to stall is a distinct log event with the counters behind it, not a field on a shared line: `turn stalled`, `turn too large`, `turn out of time`, `tool closed` (D-059).
-- Anything in the reasoning chain logs through `telemetry.Log(ctx, level, telemetry.<Category>, …)` with the turn's `ctx`, so it carries `cat`, `task`, `phase`, and `step`. Wrap message and tool text in `telemetry.Content` so it is capped. Plain `slog` calls are fine elsewhere; they are tagged `cat=system` automatically. Don't log the whole conversation per LLM call; `decide` logs only new messages (D-040).
-- Tools live on an MCP server and are exposed as `<server>_<tool>` (`memory_write`). Server names are lowercase `[a-z0-9_-]`. Never use dots: hosted APIs reject them (D-033).
-- Name a server and its tools what the user calls the thing. "Can you list all my reminders" went to `status_summary` because nothing in the catalog said *reminder* — the tools said *schedule* (D-065). An internal package can keep its own name; what the model reads must match the request.
-- A prompt that explains why a tool is unnecessary will stop it being called when it is necessary. `prompts/servers/reminders.md` said the pinned block meant "you don't need to list them", and a request to list went elsewhere (D-065).
+- Every line opens with a `[TAG]` the handler derives from the message, so write messages as `"<subsystem>: <short event>"` and the tag follows (D-040). Keep the event to three words or fewer, or the tag gets cut. Don't pass a tag.
+- A way for the loop to stall is a distinct log event with the counters behind it, not a field on a shared line: `turn stalled`, `turn too large`, `turn out of time`, `tool closed` (D-041).
+- Anything in the reasoning chain logs through `telemetry.Log(ctx, level, telemetry.<Category>, …)` with the turn's `ctx`, so it carries `cat`, `task`, `phase`, and `step`. Wrap message and tool text in `telemetry.Content` so it is capped. Plain `slog` calls are fine elsewhere; they are tagged `cat=system` automatically. Don't log the whole conversation per LLM call; `decide` logs only new messages (D-022).
+- Tools live on an MCP server and are exposed as `<server>_<tool>` (`memory_write`). Server names are lowercase `[a-z0-9_-]`. Never use dots: hosted APIs reject them (D-015).
+- Name a server and its tools what the user calls the thing. "Can you list all my reminders" went to `status_summary` because nothing in the catalog said *reminder* — the tools said *schedule* (D-047). An internal package can keep its own name; what the model reads must match the request.
+- A prompt that explains why a tool is unnecessary will stop it being called when it is necessary. `prompts/servers/reminders.md` said the pinned block meant "you don't need to list them", and a request to list went elsewhere (D-047).
 
 ### Filesystem & memory
 
-- Search is real `grep`, run inside the sandbox through `sandboxfs.Grep` (D-061). Add a capability by adding a typed field that maps to a flag; never parse grep's output into a richer model, and never rebuild in Go what a flag already does. The argv is the security boundary: options are typed, the pattern and `.` go after `--`, `cmd.Dir` is the resolved scope root, and `-r` stays `-r`.
-- Looking something up is two rungs, not one: `memory_grep count=true` (or `memory_list name=`) to find the documents, then `context=N` or a `#L..` range to read the part that matters. Spans are blank-line blocks, so nothing assumes a file format (D-056). Search matches names as well as contents, and the conversation archive is out of it unless `history=true` (D-060).
-- Every read or write under `data/memory/` or a workspace area goes through `sandboxfs.FS`. Never call `os.*` on those paths. `resolve()` is the security boundary (D-003, D-019).
-- tobee's own state is not the model's to edit. Anything code owns goes under `.tobee/` in a scope, or outside `data/memory/` entirely; tool handlers refuse writes and deletes there, and code writes it through the FS directly (D-055). Don't put code-owned state in user space and rely on the model leaving it alone.
-- Warn the user about a problem only when it cost them something: record everything on the turn, mark what the loop recovered from, and let a stalled or timed-out turn promote it (D-055, D-057).
+- Search is real `grep`, run inside the sandbox through `sandboxfs.Grep` (D-043). Add a capability by adding a typed field that maps to a flag; never parse grep's output into a richer model, and never rebuild in Go what a flag already does. The argv is the security boundary: options are typed, the pattern and `.` go after `--`, `cmd.Dir` is the resolved scope root, and `-r` stays `-r`.
+- Looking something up is two rungs, not one: `memory_grep count=true` (or `memory_list name=`) to find the documents, then `context=N` or a `#L..` range to read the part that matters. Spans are blank-line blocks, so nothing assumes a file format (D-038). Search matches names as well as contents, and the conversation archive is out of it unless `history=true` (D-042).
+- Every read or write under `data/memory/` or a workspace area goes through `sandboxfs.FS`. Never call `os.*` on those paths. `resolve()` is the security boundary (D-002, D-011).
+- tobee's own state is not the model's to edit. Anything code owns goes under `.tobee/` in a scope, or outside `data/memory/` entirely; tool handlers refuse writes and deletes there, and code writes it through the FS directly (D-037). Don't put code-owned state in user space and rely on the model leaving it alone.
+- Warn the user about a problem only when it cost them something: record everything on the turn, mark what the loop recovered from, and let a stalled or timed-out turn promote it (D-037, D-039).
 - Never commit `data/`, `.env`, or `.env.prod`.
 
 ### Agent loop
 
-- Tasks are processed one at a time on purpose (D-005). Don't parallelize consumption ad hoc: the accepted replacement is a worker pool with at most one turn per user (D-072).
-- History is the person's session, recorded by code: user messages, tool calls with real results, and delivered replies (D-046). Don't store model drafts or summaries in it, and don't key it by channel or connector; key by person (D-045).
-- Anything the reply says happened must be backed by code: action lines come from real tool results, and destructive calls go through the code-written approval (D-047). Never make a prompt instruction the only guard against a false claim or a destructive action.
-- What went wrong is reported by code too. Record it on the turn with `AddProblem` (or `AddRecovered` when a retry fixed it) and let `renderReply` and the session outcome carry it; a nudge asking the model to admit a failure is not a guard (D-051).
-- Text code puts in front of a person speaks as tobee, in the first person, about what it did — Reporter summaries, the failure block, action lines. Counts of connected things are operator detail and belong in `status_report`, not in a reply (D-053). Write the sentence where the fact is known, so `Problem.Detail` is already the finished line.
-- When the loop stops making progress, take the option away instead of asking it to stop: an identical repeat closes that tool for the turn by leaving it out of the schema (D-051).
-- New reasoning schemes implement `agent.Strategy` and are selected by `AGENT_STRATEGY` (D-037). The runtime owns scope, budget, delivery, and parking; a strategy only fills `Turn.Reply` or `Turn.Await`.
-- Keep the turn budget. There is no cap on tool calls: a turn ends when it replies, when three calls in a row return nothing new, or when the clock runs down to the reply reserve (D-057). Bound the resource that actually breaks — time, context size, progress — never the call count.
-- Every model call goes through `llm.Model.Decide`: the model picks exactly one of the offered tools. The loop offers the MCP catalog plus its own `reply` and `plan`. Never call a provider directly, and keep request shape, output mode, and wire quirks inside `internal/llm/<provider>` (D-041).
-- Keep the turn a single loop (D-043). Don't reintroduce fixed phases (a planning call, per-step executors, a synthesis pass); structure the model needs is a tool it can choose, like `plan`.
-- Give every built-in tool honest annotations: `ReadOnly` for reads, `OpenWorld` for anything reaching people or outside systems, `Destructive` for anything that deletes or irreversibly overwrites. Categories are derived from them and only group the menu (D-044); `Destructive` makes the user approve each call (D-047).
+- Tasks are processed one at a time on purpose (D-003). Don't parallelize consumption ad hoc: the accepted replacement is a worker pool with at most one turn per user (D-054).
+- History is the person's session, recorded by code: user messages, tool calls with real results, and delivered replies (D-028). Don't store model drafts or summaries in it, and don't key it by channel or connector; key by person (D-027).
+- Anything the reply says happened must be backed by code: action lines come from real tool results, and destructive calls go through the code-written approval (D-029). Never make a prompt instruction the only guard against a false claim or a destructive action.
+- What went wrong is reported by code too. Record it on the turn with `AddProblem` (or `AddRecovered` when a retry fixed it) and let `renderReply` and the session outcome carry it; a nudge asking the model to admit a failure is not a guard (D-033).
+- Text code puts in front of a person speaks as tobee, in the first person, about what it did — Reporter summaries, the failure block, action lines. Counts of connected things are operator detail and belong in `status_report`, not in a reply (D-035). Write the sentence where the fact is known, so `Problem.Detail` is already the finished line.
+- When the loop stops making progress, take the option away instead of asking it to stop: an identical repeat closes that tool for the turn by leaving it out of the schema (D-033).
+- New reasoning schemes implement `agent.Strategy` and are selected by `AGENT_STRATEGY` (D-019). The runtime owns scope, budget, delivery, and parking; a strategy only fills `Turn.Reply` or `Turn.Await`.
+- Keep the turn budget. There is no cap on tool calls: a turn ends when it replies, when three calls in a row return nothing new, or when the clock runs down to the reply reserve (D-039). Bound the resource that actually breaks — time, context size, progress — never the call count.
+- Every model call goes through `llm.Model.Decide`: the model picks exactly one of the offered tools. The loop offers the MCP catalog plus its own `reply` and `plan`. Never call a provider directly, and keep request shape, output mode, and wire quirks inside `internal/llm/<provider>` (D-023).
+- Keep the turn a single loop (D-025). Don't reintroduce fixed phases (a planning call, per-step executors, a synthesis pass); structure the model needs is a tool it can choose, like `plan`.
+- Give every built-in tool honest annotations: `ReadOnly` for reads, `OpenWorld` for anything reaching people or outside systems, `Destructive` for anything that deletes or irreversibly overwrites. Categories are derived from them and only group the menu (D-026); `Destructive` makes the user approve each call (D-029).
 - Output that isn't a valid choice is never appended to the conversation; the phase appends its nudge and retries once.
-- A reply says each thing once. Verbatim output is appended by code, so a spoken line the verbatim block already contains is dropped, and so is an artifact already in `spoken` or in a verbatim block (D-062, D-064). Two fields that can hold the same content will hold it twice; dedupe where the reply is assembled, not by asking the model.
-- A tool result has to leave the turn able to take the next step. A row naming a file with nothing in it is a dead end: the model re-ran `memory_grep` four ways rather than reading the file, so a name match now carries the file's opening lines (D-064). When a result can only be acted on by calling something else, say enough that the next call is obvious — or just answer.
-- `Verbatim` means the result *is* the reply, appended whether or not the reply is about it. Use it only where a stray call would still be worth showing: `status_report` yes, `status_summary` no (D-030, D-064).
-- A Reporter's summary is what happened; a count of what is merely waiting is inventory and belongs in `status_report`, whose rows must name the thing, not just its id (D-053, D-062). A summary sentence that reads like another tool's answer will be chosen instead of that tool.
-- Changing something that already exists gets its own tool, and the create tool refuses the duplicate and names the id (D-063). With no update tool the model re-creates, and both copies stay live.
-- Anything that must be shown to the user word for word is enforced in code (`mcpserver.Tool.Verbatim` → `tobee/verbatim`), never by prompt instruction (D-030). A verbatim tool renders the finished answer, so the first one to run closes them all for that turn (D-060).
-- A note the loop writes to the model is harness text: append it with `AppendHarness` in its own message, never onto a tool result. Anything on a tool result is saved to the session and ends up in a transcript, where a later search will find it (D-060).
-- Never merge the user's text into a phase template. Directives go in `<phase>` tags (D-029).
+- A reply says each thing once. Verbatim output is appended by code, so a spoken line the verbatim block already contains is dropped, and so is an artifact already in `spoken` or in a verbatim block (D-044, D-046). Two fields that can hold the same content will hold it twice; dedupe where the reply is assembled, not by asking the model.
+- A tool result has to leave the turn able to take the next step. A row naming a file with nothing in it is a dead end: the model re-ran `memory_grep` four ways rather than reading the file, so a name match now carries the file's opening lines (D-046). When a result can only be acted on by calling something else, say enough that the next call is obvious — or just answer.
+- `Verbatim` means the result *is* the reply, appended whether or not the reply is about it. Use it only where a stray call would still be worth showing: `status_report` yes, `status_summary` no (D-014, D-046).
+- A Reporter's summary is what happened; a count of what is merely waiting is inventory and belongs in `status_report`, whose rows must name the thing, not just its id (D-035, D-044). A summary sentence that reads like another tool's answer will be chosen instead of that tool.
+- Changing something that already exists gets its own tool, and the create tool refuses the duplicate and names the id (D-045). With no update tool the model re-creates, and both copies stay live.
+- Anything that must be shown to the user word for word is enforced in code (`mcpserver.Tool.Verbatim` → `tobee/verbatim`), never by prompt instruction (D-014). A verbatim tool renders the finished answer, so the first one to run closes them all for that turn (D-042).
+- A note the loop writes to the model is harness text: append it with `AppendHarness` in its own message, never onto a tool result. Anything on a tool result is saved to the session and ends up in a transcript, where a later search will find it (D-042).
+- Never merge the user's text into a phase template. Directives go in `<phase>` tags (D-013).
 
 ### Connectors, sources & tools
 
-- A deferred action — a fired reminder, a resource notification — runs the full agent loop and retrieves its own context. Don't assemble its message in code or push the payload through the record; give the turn what it needs to find the background (D-059).
-- Every input is an `ingest.Source` emitting `event.Event`s. Register it with the ingest engine in `main.go`; never write to the task queue directly. Give events a stable `ID`: it is the dedup key (D-034).
-- A new external system is a connector under `internal/connectors/<name>/`: a `Source`, a `delivery.Channel` (plus `Editor` / `Reactor` if supported), an MCP server, and a Reporter, all named with one `Name` constant (D-035).
-- The reply to the event's origin, and progress reactions, are delivered in code, not by tools. Tools are for actions the model chooses, including messages elsewhere and `user_ask` (D-035).
-- Readable content is an MCP resource or resource template with a URI that mirrors its folder path, read through `resources_read`. A `#L<from>-<to>` fragment is parsed in the host and never sent to a server, so range reads work for third-party servers too (D-056). Don't add per-server read tools. Only trusted servers may pin a resource into the system prompt (D-042). From memory, only the capped `lessons.md` is pinned; facts, preferences and transcripts stay tool-read (D-052).
+- A deferred action — a fired reminder, a resource notification — runs the full agent loop and retrieves its own context. Don't assemble its message in code or push the payload through the record; give the turn what it needs to find the background (D-041).
+- Every input is an `ingest.Source` emitting `event.Event`s. Register it with the ingest engine in `main.go`; never write to the task queue directly. Give events a stable `ID`: it is the dedup key (D-016).
+- A new external system is a connector under `internal/connectors/<name>/`: a `Source`, a `delivery.Channel` (plus `Editor` / `Reactor` if supported), an MCP server, and a Reporter, all named with one `Name` constant (D-017).
+- The reply to the event's origin, and progress reactions, are delivered in code, not by tools. Tools are for actions the model chooses, including messages elsewhere and `user_ask` (D-017).
+- Readable content is an MCP resource or resource template with a URI that mirrors its folder path, read through `resources_read`. A `#L<from>-<to>` fragment is parsed in the host and never sent to a server, so range reads work for third-party servers too (D-038). Don't add per-server read tools. Only trusted servers may pin a resource into the system prompt (D-024). From memory, only the capped `lessons.md` is pinned; facts, preferences and transcripts stay tool-read (D-034).
 - Anything that turns a model-supplied path into a file path confines it to its scope root first. `sandboxfs` only confines to its own root.
-- New capabilities are MCP tools, never a side channel. A built-in server uses `internal/mcpserver`, gets a `prompts/servers/<name>.md` instructions file, and is connected with `host.ConnectInProcess`. Every tool needs a real JSON-Schema `InputSchema`; set `ReadOnly` when it doesn't write (D-033).
-- Third-party tools arrive through `MCP_SERVER_<NAME>_*`, not code. Don't relax trust: untrusted servers get no scope, no prompt instructions, no verbatim/await, and no subscriptions (D-038).
+- New capabilities are MCP tools, never a side channel. A built-in server uses `internal/mcpserver`, gets a `prompts/servers/<name>.md` instructions file, and is connected with `host.ConnectInProcess`. Every tool needs a real JSON-Schema `InputSchema`; set `ReadOnly` when it doesn't write (D-015).
+- Third-party tools arrive through `MCP_SERVER_<NAME>_*`, not code. Don't relax trust: untrusted servers get no scope, no prompt instructions, no verbatim/await, and no subscriptions (D-020).
 - A source that admits third-party text (like email) needs an allowlist, enforced in code.
-- Whether an inbound message is for tobee is decided by the connector, and each rule names itself in the log so a dropped message can be explained (D-050). A channel restriction scopes group chatter, never DMs.
+- Whether an inbound message is for tobee is decided by the connector, and each rule names itself in the log so a dropped message can be explained (D-032). A channel restriction scopes group chatter, never DMs.
 
 ### Prompts & config
 
-- A prompt never shows a specimen of what the model is asked to produce. The reflect prompt's example lesson came back as the literal lesson seven times, and the turn directive's example reminder came back as the reminder (D-066). Describe the shape; don't write one out.
-- A lesson is never about call mechanics. Code refuses a repeated call and ends a circling turn (D-051, D-057); a lesson saying "use it once" or "vary the tool" fights that guard, and the guard wins while the turn burns steps (D-066). Lessons carry which tool answers what, what to read before acting, an order that worked.
-- Prompts carry no call syntax and no worked argument values: the model copies `tool({args})` as text, and copies a literal example value as a literal value (D-062). Describe what an argument does in words. `TestPromptsCarryNoCallSyntaxOrWorkedArguments` fails on `name(` + `{`/`"` and on any `word=`.
+- A prompt never shows a specimen of what the model is asked to produce. The reflect prompt's example lesson came back as the literal lesson seven times, and the turn directive's example reminder came back as the reminder (D-048). Describe the shape; don't write one out.
+- A lesson is never about call mechanics. Code refuses a repeated call and ends a circling turn (D-033, D-039); a lesson saying "use it once" or "vary the tool" fights that guard, and the guard wins while the turn burns steps (D-048). Lessons carry which tool answers what, what to read before acting, an order that worked.
+- Prompts carry no call syntax and no worked argument values: the model copies `tool({args})` as text, and copies a literal example value as a literal value (D-044). Describe what an argument does in words. `TestPromptsCarryNoCallSyntaxOrWorkedArguments` fails on `name(` + `{`/`"` and on any `word=`.
 - Prompt text lives in `prompts/`, not in Go string literals. Existing exceptions:
   - protocol nudges and the `reply` / `plan` / `lessons` schemas in `loop.go`, `reply.go`, `plan.go`, `reflect.go`
   - the `<lessons>` framing in the memory server
@@ -174,10 +174,10 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
   - the `<servers>` / `<context>` scaffolding in `context.go`
   - the workspace area list appended to its instructions
 - Prompts are baked into the prod image (a rebuild ships changes). Dev compose bind-mounts them (a restart picks up changes).
-- LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-068).
+- LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-050).
 - `.env` is the config surface. New variables go in `.env.example` with a one-line comment and are read in `cmd/tobee/main.go`. Anything the prod deploy needs also goes in `.env.prod.example` and the `Jenkinsfile`'s rendered env file.
-- One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-049).
-- Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-074, D-076). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
+- One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
+- Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 
 ### Git
@@ -189,7 +189,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 ### Documentation
 
-- A design decision change adds a new `D-0xx` row in [DESIGN.md](DESIGN.md#key-decisions). Mark the old row superseded and log the change in [IMPLEMENTATION.md](IMPLEMENTATION.md). Never reuse an ID: code comments cite them. The next free ID is **D-078**.
+- Decisions are a numbered list in [DECISIONS.md](DECISIONS.md), cited as `D-0xx` in code and docs. A changed decision edits its entry; a new one is appended with the next free ID (listed at the top of that file) and marks what it replaces. A retired entry is deleted only together with every reference to it, and noted in the file's old ID index. Log notable changes in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - Routine code changes don't need doc edits. Update docs when shape, contracts, or config change.
 
 ### Working with the user
@@ -200,6 +200,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 ## Knowledge Base Links
 
 - [GOALS.md](GOALS.md): capabilities, audience, environment, non-goals, priorities.
-- [DESIGN.md](DESIGN.md): architecture, turn lifecycle, reasoning patterns, memory model, key decisions, rejected alternatives.
+- [DECISIONS.md](DECISIONS.md): every decision in force, numbered, with status, why and cost.
+- [DESIGN.md](DESIGN.md): architecture, turn lifecycle, reasoning patterns, memory model, rejected alternatives.
 - [IMPLEMENTATION.md](IMPLEMENTATION.md): history, milestones, superseded decisions, known limitations, technical debt.
 - [GLOSSARY.md](GLOSSARY.md): project terms and protocols.

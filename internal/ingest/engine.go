@@ -1,5 +1,5 @@
 // Package ingest supervises event sources, drops duplicates and unadmitted
-// senders, and hands the rest to the task queue (D-034).
+// senders, and hands the rest to the task queue (D-016).
 package ingest
 
 import (

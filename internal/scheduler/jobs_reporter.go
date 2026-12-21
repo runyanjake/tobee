@@ -57,7 +57,7 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 			// row has to say what the reminder is for. Falling back to the id
 			// left "j-3ba7ff26 — once at 4:39pm" as the whole description
 			// whenever the model skipped the optional name, which is most of
-			// the time (D-062).
+			// the time (D-044).
 			label := j.Name
 			if label == "" {
 				label = jobSummaryLabel(j.Prompt)
@@ -81,7 +81,7 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 	// report's "Waiting" section above, not in a summary a person reads as an
 	// answer. Saying "I'm holding 2 reminders for you" here also made
 	// status_summary read like the reminder-listing tool, and the model
-	// started choosing it over reminders_list (D-053, D-062).
+	// started choosing it over reminders_list (D-035, D-044).
 	summary := ""
 	if len(done) > 0 {
 		summary = fmt.Sprintf("%d reminder%s of yours went off", len(done), schedPlural(len(done)))

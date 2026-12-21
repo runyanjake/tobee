@@ -30,7 +30,7 @@ func setup(t *testing.T) (*mcphost.Host, *sandboxfs.FS, context.Context) {
 	if err := h.ConnectInProcess(context.Background(), New("", fs)); err != nil {
 		t.Fatal(err)
 	}
-	// resources_read is the single read path (D-042), so range reads go through it.
+	// resources_read is the single read path (D-024), so range reads go through it.
 	if err := h.ConnectInProcess(context.Background(), resourcesserver.New("", h)); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestReadResourcesByScope(t *testing.T) {
 }
 
 // Nothing addressable from one user's turn may reach another user's tree
-// (D-013). sandboxfs alone only confines paths to the whole memory root.
+// (D-007). sandboxfs alone only confines paths to the whole memory root.
 func TestScopeCannotBeEscaped(t *testing.T) {
 	h, fs, ctx := setup(t)
 
@@ -107,7 +107,7 @@ func TestUserScopeNeedsAUser(t *testing.T) {
 }
 
 // Linking accounts to a person moves the old per-account folder, so
-// nothing already remembered is stranded (D-045).
+// nothing already remembered is stranded (D-027).
 func TestLinkIdentitiesMovesLegacyFolder(t *testing.T) {
 	fs, _ := sandboxfs.NewFS(t.TempDir(), 64*1024)
 	_ = fs.Write("users/discord/123/INDEX.md", "old index")
@@ -130,8 +130,8 @@ func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Named in local time, like every other time a person reads (D-049), and
-	// inside the reserved area, where no tool can change it (D-055).
+	// Named in local time, like every other time a person reads (D-031), and
+	// inside the reserved area, where no tool can change it (D-037).
 	stamp := started.Local().Format("2006/01/02-1504")
 	for _, p := range []string{
 		"users/jake/.tobee/conversations/" + stamp + ".md",
@@ -143,7 +143,7 @@ func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 	}
 }
 
-// Lessons are the one pinned memory file (D-052): bounded, per user, and
+// Lessons are the one pinned memory file (D-034): bounded, per user, and
 // framed so the model can't read its own past guesses as facts.
 func TestLessonsArePinnedPerUserAndCapped(t *testing.T) {
 	h, fs, ctx := setup(t)
@@ -254,7 +254,7 @@ func TestAppendLessonsIgnoresNothingToSay(t *testing.T) {
 }
 
 // The model wrote shopping_list/INDEX.md while shopping_list.md existed,
-// leaving the user with two lists and no error (D-054).
+// leaving the user with two lists and no error (D-036).
 func TestWriteRefusesASecondHomeForTheSameThing(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- eggs")
@@ -321,7 +321,7 @@ func TestNormalizeStem(t *testing.T) {
 	}
 }
 
-// Knowing what exists shouldn't need a tool call the model won't make (D-054).
+// Knowing what exists shouldn't need a tool call the model won't make (D-036).
 func TestManifestIsPinnedWithNamesOnly(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- eggs and other secrets")
@@ -369,7 +369,7 @@ func TestManifestEmptyWithoutAUser(t *testing.T) {
 }
 
 // The conversation record and what tobee learned are code-owned: readable and
-// searchable, never writable by a tool, however the request is phrased (D-055).
+// searchable, never writable by a tool, however the request is phrased (D-037).
 func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/.tobee/conversations/2026/09/29-0214.md", "what we said")
@@ -410,7 +410,7 @@ func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 		t.Fatalf("ReadResource = %q, %v; the record must stay readable", got, err)
 	}
 	// Searchable, but only when asked for: the archive is a record of what was
-	// said, not where facts live (D-060).
+	// said, not where facts live (D-042).
 	res, err := h.Call(ctx, "memory_grep", json.RawMessage(`{"pattern":"what we said"}`))
 	if err != nil || res.Text != "no matches" {
 		t.Fatalf("memory_grep = %+v, %v; the archive must be out of the default search", res, err)
@@ -426,7 +426,7 @@ func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 	}
 }
 
-// Files written before D-055 are moved under the reserved area at boot.
+// Files written before D-037 are moved under the reserved area at boot.
 func TestMigrateReservedMovesOldPaths(t *testing.T) {
 	fs, err := sandboxfs.NewFS(t.TempDir(), 64*1024)
 	if err != nil {
@@ -468,7 +468,7 @@ func TestMigrateReservedMovesOldPaths(t *testing.T) {
 }
 
 // Sessions, tasks and jobs live outside the memory root, so no tool reaches
-// them at all — the sandbox is the boundary (D-003, D-055).
+// them at all — the sandbox is the boundary (D-002, D-037).
 func TestStateOutsideMemoryIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir+"/sessions", 0o755); err != nil {
@@ -506,7 +506,7 @@ func TestStateOutsideMemoryIsUnreachable(t *testing.T) {
 }
 
 // The coarse pass says which files matter and which spans to read, so the fine
-// pass needs no guessing (D-056).
+// pass needs no guessing (D-038).
 func TestSearchCoarseThenRange(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/food.md",
@@ -610,7 +610,7 @@ func TestBadFragmentIsRefused(t *testing.T) {
 
 // The reported failure: "shopping_list" matched twenty lines of saved
 // transcripts — all of them about past tool calls — and the file that actually
-// held the list never appeared, so the turn wandered off into status (D-060).
+// held the list never appeared, so the turn wandered off into status (D-042).
 func TestSearchPrefersRealFilesOverTheArchive(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- Bread\n- Milk\n- Lettuce\n")
@@ -649,7 +649,7 @@ func TestSearchPrefersRealFilesOverTheArchive(t *testing.T) {
 // result was the bare URI. With nothing to act on, the model called memory_grep
 // four more ways, each returning the same line, until the stall guard stopped
 // the turn; the list in its answer came from conversation history, not a tool.
-// A name match now brings the file's opening lines with it (D-064).
+// A name match now brings the file's opening lines with it (D-046).
 func TestNameMatchBringsTheContentsWithIt(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- Milk\n- Bread\n- Eggs\n- Apples\n")
@@ -715,7 +715,7 @@ func TestContentHitsAreUnchangedByThePreview(t *testing.T) {
 // The same failure recurs, so reflection draws the same lesson again. Each
 // duplicate used to push a distinct lesson out under the byte cap: one real
 // lessons.md carried "list the schedule for the id, then cancel it" seven times
-// out of sixteen lines (D-065).
+// out of sixteen lines (D-047).
 func TestAppendLessonsDropsOnesAlreadyLearned(t *testing.T) {
 	_, fs, _ := setup(t)
 	const person = "jake"

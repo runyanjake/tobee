@@ -22,7 +22,7 @@ pipeline {
     // Non-secret instance config. Edit here to retarget the deploy.
     DISCORD_CHANNEL_ID = '1479309607724650649'
     // Wall-clock zone for reminders and <context>. Without it the container
-    // runs on UTC and the agent schedules against the wrong clock (D-049).
+    // runs on UTC and the agent schedules against the wrong clock (D-031).
     TZ                 = 'America/Los_Angeles'
   }
 
@@ -48,7 +48,7 @@ pipeline {
               env.COMPOSE_FILE    = 'docker-compose.ollama.yml'
               env.LLM_BASE_URL    = 'http://ollama:11434/v1'
               // Any instruction-tuned Ollama model; output is schema-constrained
-              // (see .claude/DESIGN.md D-041).
+              // (see .claude/DESIGN.md D-023).
               env.LLM_MODEL       = 'qwen2.5:7b'
               break
             case 'llamacpp':
@@ -78,7 +78,7 @@ pipeline {
       steps {
         // Runs go test against the GNU grep the runtime image installs, so a
         // grep variant that behaves differently fails here and not in a turn
-        // (D-061). Same build-context reasoning as Lint.
+        // (D-043). Same build-context reasoning as Lint.
         sh 'docker build --target test -t tobee-test .'
       }
     }
@@ -119,7 +119,7 @@ EOF
           else
             # The shared server is not ours to start, so check it before Teardown.
             # llama.cpp answers an oversized prompt with a 400, and a tobee prompt
-            # with a full history does not fit in a small context (D-067).
+            # with a full history does not fit in a small context (D-049).
             docker network inspect ai >/dev/null 2>&1 \
               || { echo "docker network 'ai' not found: start the llama_cpp stack first" >&2; exit 1; }
             # Asking for the model's props also loads it, so a bad file fails here.

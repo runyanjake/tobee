@@ -1,5 +1,5 @@
 // Package mcphost holds one MCP client session per connected server and
-// presents their tools as one <server>_<tool> catalog (D-033); trust is per server (D-038).
+// presents their tools as one <server>_<tool> catalog (D-015); trust is per server (D-020).
 package mcphost
 
 import (
@@ -39,9 +39,9 @@ type ServerInfo struct {
 type Result struct {
 	Text    string
 	IsError bool
-	// Set only for trusted servers that marked the output as finished user-facing text (D-030).
+	// Set only for trusted servers that marked the output as finished user-facing text (D-014).
 	Verbatim bool
-	// Set when a trusted server asks to pause the task until the user answers (D-036).
+	// Set when a trusted server asks to pause the task until the user answers (D-018).
 	Await *mcpserver.Await
 }
 
@@ -281,7 +281,7 @@ func (h *Host) Tools() []llm.ToolSpec {
 }
 
 // NeedsApproval follows MCP's destructiveHint, whose default is true for any
-// tool that isn't read-only: an unannotated third-party tool asks first (D-047).
+// tool that isn't read-only: an unannotated third-party tool asks first (D-029).
 func (h *Host) NeedsApproval(name string) bool {
 	h.mu.RLock()
 	ref, ok := h.tools[name]
@@ -298,7 +298,7 @@ func (h *Host) NeedsApproval(name string) bool {
 
 // VerbatimTools are the tools whose output code shows the user as-is. Once one
 // has rendered an answer, the loop closes them all: a second rendering is
-// noise, not a second answer (D-060).
+// noise, not a second answer (D-042).
 func (h *Host) VerbatimTools() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -325,7 +325,7 @@ func (h *Host) Category(name string) llm.Category {
 
 // category follows MCP's annotation defaults: a tool without hints may
 // write and may reach the outside world. Annotations only group tools in the
-// model's menu; nothing is allowed or refused on the strength of them (D-038).
+// model's menu; nothing is allowed or refused on the strength of them (D-020).
 func category(a *mcp.ToolAnnotations) llm.Category {
 	switch {
 	case a != nil && a.ReadOnlyHint:

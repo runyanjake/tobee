@@ -1,5 +1,5 @@
 // Package workspace parses WORKSPACE_AREA_<NAME>[_DESC|_READONLY] env vars into
-// host-directory areas, each a sandboxfs.FS so the model cannot escape it (D-003).
+// host-directory areas, each a sandboxfs.FS so the model cannot escape it (D-002).
 package workspace
 
 import (

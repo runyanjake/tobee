@@ -9,7 +9,7 @@
 # Requires the llama_cpp stack to be running: it owns the `ai` network and the
 # `llm-server` container. LLM_MODEL names a section in that stack's models.ini,
 # which also sets the context size. tobee needs at least 12288 tokens, because
-# llama.cpp rejects an oversized prompt with a 400 (D-067).
+# llama.cpp rejects an oversized prompt with a 400 (D-049).
 services:
   tobee:
     build: .

@@ -42,7 +42,7 @@ const (
 	// maxSuppressed is how many refused repeats a tool gets before it is
 	// closed. Refusing the exact call is not enough on its own: the context
 	// barely changes, so a low-temperature model makes the same choice
-	// again (D-051).
+	// again (D-033).
 	maxSuppressed = 2
 
 	// maxStaleCalls ends a turn that has stopped learning anything. This
@@ -50,7 +50,7 @@ const (
 	// honest work — a coarse search, three reads, two writes is fine — while
 	// still letting a tight loop spend the whole budget. What matters is
 	// whether a call returned something new, not how many there have been
-	// (D-057).
+	// (D-039).
 	maxStaleCalls = 3
 
 	// replyReserve is held back from the turn budget so there is always time
@@ -66,7 +66,7 @@ const (
 
 // Loop is the tool-calling agent loop (ReAct): each model call picks one
 // tool, until the model calls reply. Planning and replying are tools the
-// model chooses, not fixed phases, so a greeting costs one call (D-043).
+// model chooses, not fixed phases, so a greeting costs one call (D-025).
 type Loop struct {
 	model  llm.Model
 	tools  *mcphost.Host
@@ -83,7 +83,7 @@ func (l *Loop) Name() string { return "react" }
 func (l *Loop) Handle(t *Turn) {
 	ctx, conv := t.Ctx, t.Conversation
 
-	// The user's words are their own messages; the directive is separate and tagged (D-029).
+	// The user's words are their own messages; the directive is separate and tagged (D-013).
 	for _, m := range t.Request() {
 		conv.Append(m)
 	}
@@ -109,7 +109,7 @@ func (l *Loop) Handle(t *Turn) {
 	}
 	for step := 1; ; step++ {
 		if stop := l.stalled(ctx, conv, st, reserve); stop.reason != "" {
-			// One line per cause, so each is greppable on its own tag (D-059).
+			// One line per cause, so each is greppable on its own tag (D-041).
 			telemetry.Log(ctx, slog.LevelWarn, telemetry.Action, "agent: "+stop.event,
 				"steps", t.Steps, "stale", st.stale, "closed", len(st.closed),
 				"distinct_results", len(st.results), "conversation_bytes", conv.Bytes(),
@@ -172,13 +172,13 @@ func (l *Loop) Handle(t *Turn) {
 	}
 	t.AddProblem("model_error", "", "I couldn't put my reply together")
 	// A tool may already have rendered an answer, and the problem list is worth
-	// sending even on its own: silence hides what went wrong (D-051).
+	// sending even on its own: silence hides what went wrong (D-033).
 	t.Reply = strings.TrimSpace(renderReply(replyArgs{}, t.Verbatim, t.Actions, t.Problems))
 }
 
-// offer is the host's whole catalog plus the loop's own tools (D-029), minus
+// offer is the host's whole catalog plus the loop's own tools (D-013), minus
 // any the turn has closed. Closing is enforced by leaving the tool out of the
-// decision schema, so the model cannot call it again (D-051).
+// decision schema, so the model cannot call it again (D-033).
 func (l *Loop) offer(closed map[string]bool) []llm.ToolSpec {
 	catalog := l.tools.Tools()
 	if len(closed) > 0 {
@@ -200,7 +200,7 @@ func (l *Loop) offer(closed map[string]bool) []llm.ToolSpec {
 }
 
 // repeatState tracks refused repeats per tool, which tools that has closed,
-// and whether the turn is still learning anything (D-051, D-057).
+// and whether the turn is still learning anything (D-033, D-039).
 type repeatState struct {
 	suppressed map[string]int
 	closed     map[string]bool
@@ -226,7 +226,7 @@ func (s *repeatState) sawResult(content string) bool {
 }
 
 // stop says why a turn should make no more calls: event names the log line,
-// reason is the sentence the user will read (D-053).
+// reason is the sentence the user will read (D-035).
 type stop struct {
 	event  string
 	reason string
@@ -234,7 +234,7 @@ type stop struct {
 
 // stalled decides whether the turn should stop making calls. Each cause gets
 // its own log event so a loop in production can be found by tag rather than by
-// reading a field (D-057, D-059).
+// reading a field (D-039, D-041).
 func (l *Loop) stalled(ctx context.Context, conv *Conversation, st *repeatState, reserve time.Duration) stop {
 	switch {
 	case st.stale >= maxStaleCalls:
@@ -312,7 +312,7 @@ func (l *Loop) showPlan(ctx context.Context, t *Turn) {
 // use runs one MCP tool call and appends its result. A call with arguments
 // already used this turn is not run again; the same tool with different
 // arguments always is. Only a tool that keeps being called identically is
-// closed, and then by name, as the last way to break a stuck loop (D-051).
+// closed, and then by name, as the last way to break a stuck loop (D-033).
 func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[string]string, st *repeatState) {
 	name := call.Function.Name
 	key := name + "\x00" + canonicalJSON(call.Function.Arguments)
@@ -336,7 +336,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 		}
 		// Recorded for the session either way, but only shown if the turn ends
 		// badly: a repeat the loop absorbed and then answered correctly is
-		// self-correction, not something to warn about (D-055).
+		// self-correction, not something to warn about (D-037).
 		t.AddRecovered("repeated", name, detail)
 		t.Conversation.Append(llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Name: name, Content: prev})
 		t.Conversation.AppendHarness(llm.Message{Role: llm.RoleUser, Content: note})
@@ -351,7 +351,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 	var rendered []string // verbatim tools closed because the answer is now rendered
 	// sig is what the call actually told us, before any note code adds to it:
 	// two tools returning the same data must look the same, or a loop that
-	// alternates between them reads as progress (D-057).
+	// alternates between them reads as progress (D-039).
 	sig := res.Text
 	status, level := "ok", slog.LevelInfo
 	switch {
@@ -374,7 +374,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 		note = verbatimNote
 		// The answer is rendered. Calling another verbatim tool only stacks a
 		// second report on top of it, which is how a shopping-list request came
-		// back as a status dump (D-060).
+		// back as a status dump (D-042).
 		rendered = l.tools.VerbatimTools()
 		for _, v := range rendered {
 			st.closed[v] = true
@@ -390,7 +390,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 	}
 	// The result is what happened and is saved to the session; a note is harness
 	// text for this turn only, so it rides in its own message and never ends up
-	// in a transcript (D-029, D-060).
+	// in a transcript (D-013, D-042).
 	t.Conversation.Append(llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Name: name, Content: content})
 	if note != "" {
 		t.Conversation.AppendHarness(llm.Message{Role: llm.RoleUser, Content: note})
@@ -411,7 +411,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 }
 
 // askApproval parks the turn behind a code-written question; the call runs
-// only if the user says yes (D-047). The model never phrases the question,
+// only if the user says yes (D-029). The model never phrases the question,
 // so it can't soften or misstate what will happen.
 func (l *Loop) askApproval(ctx context.Context, t *Turn, call llm.ToolCall) {
 	question := fmt.Sprintf("Confirm: %s %s\nReply yes to go ahead; anything else cancels.",

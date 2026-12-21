@@ -7,7 +7,7 @@ import (
 )
 
 // A reminder's confirmation is read by a person, so the fire time must render
-// in the local zone and on the local calendar day (D-049).
+// in the local zone and on the local calendar day (D-031).
 func TestFormatWhen(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {

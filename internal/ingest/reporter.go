@@ -50,7 +50,7 @@ func (r engineReporter) Render(_ context.Context, _ time.Time) (string, string) 
 	full.WriteString("Done: —\nWaiting: —\n")
 
 	// Sources being up is the normal case and says nothing a person needs;
-	// one being down is worth saying (D-053).
+	// one being down is worth saying (D-035).
 	summary := ""
 	if down > 0 {
 		summary = fmt.Sprintf("%d of my %d inputs %s down", down, len(runs), isAre(down))

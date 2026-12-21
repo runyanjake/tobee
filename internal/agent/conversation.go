@@ -36,7 +36,7 @@ func (c *Conversation) AppendHarness(m llm.Message) {
 }
 
 // Bytes is the rough size of the conversation, used as a backstop against a
-// turn growing past the model's context window (D-057).
+// turn growing past the model's context window (D-039).
 func (c *Conversation) Bytes() int {
 	n := 0
 	for _, m := range c.Messages {

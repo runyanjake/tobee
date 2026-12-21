@@ -13,7 +13,7 @@ import (
 	"github.com/runyanjake/tobee/internal/workspace"
 )
 
-// New appends the areas to instructions (D-019). Skip it when areas.Len() == 0:
+// New appends the areas to instructions (D-011). Skip it when areas.Len() == 0:
 // a server with no usable area is worse than none.
 func New(instructions string, areas *workspace.Areas) *mcpserver.Server {
 	srv := mcpserver.New("workspace", withAreas(instructions, areas))

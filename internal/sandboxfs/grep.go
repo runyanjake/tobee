@@ -20,7 +20,7 @@ import (
 // counts, context windows and name matching, and got the ordering wrong; the
 // real tool already has all of it. This runs grep itself, confined to the
 // sandbox, with an argv we build from typed options — the model never supplies
-// a flag (D-061).
+// a flag (D-043).
 const (
 	grepTimeout   = 20 * time.Second
 	grepMaxOutput = 512 * 1024 // grep can emit far more than a turn can use
@@ -62,7 +62,7 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 		return nil, fmt.Errorf("pattern is required")
 	}
 	// The path goes through resolve, which is the security boundary: grep only
-	// ever sees a directory we computed (D-003).
+	// ever sees a directory we computed (D-002).
 	root := m.Root
 	if o.Dir != "" {
 		abs, err := m.resolve(o.Dir)
@@ -141,7 +141,7 @@ func grepArgs(o GrepOptions, limit int) ([]string, error) {
 	switch {
 	case o.Loose:
 		// Natural language rarely matches a filename or a heading exactly:
-		// "shopping list" has to find shopping_list too (D-061).
+		// "shopping list" has to find shopping_list too (D-043).
 		pattern = loosePattern(o.Pattern)
 		args = append(args, "-E")
 	case o.Regexp:
@@ -210,7 +210,7 @@ func parseGrep(r io.Reader, counting bool, limit int) []GrepHit {
 // MatchNames returns the paths whose name matches a phrase, ignoring case,
 // separators and spacing, so "Shopping List" finds shopping_list.md. grep
 // reads contents; this is the other half, and it is why a file named after a
-// topic was unfindable (D-060, D-061).
+// topic was unfindable (D-042, D-043).
 func (m *FS) MatchNames(phrase, relDir string, limit int) ([]string, error) {
 	want := normalizeName(phrase)
 	if want == "" {
@@ -255,7 +255,7 @@ var grepOnce sync.Once
 // GNU from a variant, and the failure that matters is a grep that runs but
 // rejects a flag — BusyBox has no -I, so on Alpine the whole feature turns on
 // /usr/bin (GNU, from the grep package) winning over /bin (BusyBox) on PATH.
-// Boot is the right place to find that out (D-061).
+// Boot is the right place to find that out (D-043).
 func CheckGrep() error {
 	out, err := exec.Command(GrepBin, "--version").Output()
 	if err != nil {

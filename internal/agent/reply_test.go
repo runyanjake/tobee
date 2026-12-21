@@ -59,7 +59,7 @@ func TestRenderReplyVerbatim(t *testing.T) {
 	}
 }
 
-// The verbatim block survives even when the model ignores the prompt (D-030).
+// The verbatim block survives even when the model ignores the prompt (D-014).
 func TestRenderReplyVerbatimSurvivesModelRewording(t *testing.T) {
 	const body = "Discord is connected and saw 1 inbound message in the window."
 	got := renderReply(
@@ -117,7 +117,7 @@ func TestTurnTemplateRenders(t *testing.T) {
 
 // A turn that went wrong says so in code, whatever the model claims. The
 // failure this covers: 12 steps spent repeating one read, then a confident
-// "I couldn't find any reminders" (D-051).
+// "I couldn't find any reminders" (D-033).
 func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 	got := renderReply(
 		replyArgs{Spoken: "I couldn't find any reminders for you to clear today."},
@@ -127,7 +127,7 @@ func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 			{Kind: "budget", Detail: "I ran out of steps after 12 tries, so this may be unfinished"},
 		},
 	)
-	// Every line speaks as tobee about what it tried (D-053).
+	// Every line speaks as tobee about what it tried (D-035).
 	for _, want := range []string{
 		"I couldn't find any reminders",
 		"⚠️ I didn't finish this cleanly:",
@@ -140,7 +140,7 @@ func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 	}
 }
 
-// A tool error on a read produces no action line (D-047 covers writes), so
+// A tool error on a read produces no action line (D-029 covers writes), so
 // without this the user hears nothing about it.
 func TestRenderReplyReportsReadFailures(t *testing.T) {
 	got := renderReply(replyArgs{Spoken: "Here's what I have."}, nil, nil,
@@ -166,7 +166,7 @@ func TestAddProblemKeepsOneEntryPerToolAndKind(t *testing.T) {
 }
 
 // A retry that worked is session history, not something to warn the user
-// about; the same problem recurring is (D-051).
+// about; the same problem recurring is (D-033).
 func TestRecoveredProblemsAreNotShown(t *testing.T) {
 	var turn Turn
 	turn.AddRecovered("unreadable", "", "retried")
@@ -187,7 +187,7 @@ func TestRecoveredProblemsAreNotShown(t *testing.T) {
 // status_summary result it had just read — and code appends that result to the
 // reply anyway, so the user got the same line twice, the second time inside a
 // longer block. The harness note telling it not to repeat the output was in
-// context and ignored (D-062).
+// context and ignored (D-044).
 func TestRenderReplyDropsSpokenAlreadyInVerbatim(t *testing.T) {
 	const body = "I've handled 7 messages on Discord. I've made 9 tool calls since starting up. I'm holding 2 reminders for you."
 
@@ -238,7 +238,7 @@ func TestSubsumedByVerbatimStaysNarrow(t *testing.T) {
 
 // "What is in my shopping list?" came back with the list in spoken and the same
 // list again as an artifact, so the user read it twice. One schema holds the
-// same content in two fields and rendering both renders the duplicate (D-064).
+// same content in two fields and rendering both renders the duplicate (D-046).
 func TestRenderReplyDropsAnArtifactAlreadySpoken(t *testing.T) {
 	const list = "- Milk\n- Bread\n- Eggs\n- Apples"
 	got := renderReply(

@@ -1,5 +1,5 @@
 // Package session keeps each person's recent conversation, across
-// connectors, until it goes idle (D-046). A session holds only what
+// connectors, until it goes idle (D-028). A session holds only what
 // happened — the person's messages, the tool calls made and their real
 // results, and the replies delivered — never the model's private chatter.
 // Idle sessions are handed to an archive function and dropped.
@@ -39,7 +39,7 @@ type Exchange struct {
 }
 
 // Outcome is what was tried and what came of it, written by code from the
-// turn's own record (D-051). Kept only when something is worth carrying: a
+// turn's own record (D-033). Kept only when something is worth carrying: a
 // clean turn's messages already say everything.
 type Outcome struct {
 	Status   string   `json:"status"` // replied | no reply | parked
@@ -69,7 +69,7 @@ func (o *Outcome) Line() string {
 // Notable reports whether this outcome is worth showing a later turn: what
 // was changed counts as much as what failed. A turn that wrote a file has to
 // be visible to the next one, or the agent starts a second file for something
-// it already saved (D-054).
+// it already saved (D-036).
 func (o *Outcome) Notable() bool {
 	return o != nil && (len(o.Acted) > 0 || len(o.Problems) > 0 || o.Status != "replied")
 }
@@ -146,7 +146,7 @@ func (s *Store) History(person string, now time.Time) []llm.Message {
 		size += n
 		msgs := sess.Exchanges[i].Messages
 		// A failed turn carries its outcome into the next one: without it the
-		// model repeats what didn't work (D-051).
+		// model repeats what didn't work (D-033).
 		if o := sess.Exchanges[i].Outcome; o.Notable() {
 			msgs = append(append([]llm.Message{}, msgs...),
 				llm.Message{Role: llm.RoleUser, Content: o.Line()})
@@ -292,7 +292,7 @@ func (sess *Session) Markdown() string {
 		}
 		// What was changed and what went wrong are both part of the record: a
 		// transcript that only shows the reply teaches the wrong lesson when the
-		// reply was wrong, and loses what was written (D-051, D-054).
+		// reply was wrong, and loses what was written (D-033, D-036).
 		if o := ex.Outcome; o.Notable() {
 			fmt.Fprintf(&b, "\n> outcome: %s after %d step%s\n", o.Status, o.Steps, plural(o.Steps))
 			for _, a := range o.Acted {
