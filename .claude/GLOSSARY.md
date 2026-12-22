@@ -2,7 +2,7 @@
 
 | Term | Definition |
 |---|---|
-| **Ability** | A capability implemented outside the LLM turn. Today: introspection through `internal/abilities`. |
+| **Ability** | A capability implemented outside the LLM turn. Today: introspection through `server/internal/abilities`. |
 | **Actor** | Who caused an event: `event.Actor{ID, Name, Person}`. Empty for notifications. The ID is per connector (Discord user ID, email address); `Person` is filled in by the ingest engine from the identity directory (D-027). |
 | **Addressed message** | A Discord message tobee will process: a DM, a mention of its user, a reply to one of its messages, the whole word `tobee`, a ping of a role it holds, or any message in a thread it is in. The matching rule is logged as `addressed_by`; everything else is dropped as ambient chatter (D-032). |
 | **Address** | Where output goes: `event.Address{Connector, Channel, Thread}`. An event's `Origin` is the address its reply is sent to. |
@@ -29,7 +29,7 @@
 | **Host (MCP host)** | `mcphost.Host`: holds one client session per MCP server, builds the catalog, routes tool calls, and enforces trust. |
 | **INDEX.md** | The per-scope memory table of contents the prompts tell the model to read first. Meant to be maintained by a human. |
 | **Ingest engine** | `ingest.Engine`: supervises sources, restarts them with backoff, dedups events, applies allowlists, and enqueues tasks. |
-| **Instructions** | An MCP server's `instructions` string, shown to the model under `<servers>`. Built-in servers load theirs from `prompts/servers/<name>.md`. Hidden for untrusted servers. |
+| **Instructions** | An MCP server's `instructions` string, shown to the model under `<servers>`. Built-in servers load theirs from `server/prompts/servers/<name>.md`. Hidden for untrusted servers. |
 | **JobManager** | `scheduler.JobManager`, which owns model-created jobs (cron or one-shot), their JSON files, and emits timer events as the `schedule` source. |
 | **`_meta`** | MCP's per-request/result metadata field. tobee uses `tobee/scope` (request), `tobee/verbatim` (tool definition), and `tobee/await` (result), only with trusted servers. |
 | **Log category** | The `cat` attribute on every log record: `input`, `thinking`, `action`, `output`, `llm`, or `system` (D-022). |
@@ -50,12 +50,12 @@
 | **Memory scope** | `user` (`data/memory/users/<person>/`), `shared` (`data/memory/shared/`), or `both` (search and list only). |
 | **Local zone** | The one wall clock the instance thinks in, from `TZ`. Pinned onto `time.Local` at boot, stamped in `<context>`, and used for every time a person reads (D-031). |
 | **Misfire policy: skip** | One-shot jobs whose time passed while tobee was down are deleted at boot, not run. |
-| **Model (`llm.Model`)** | The agent's only interface to an LLM: `Decide` returns exactly one call to one offered tool (D-023). Implemented by the OpenAI-compatible provider in `internal/llm/openai`. |
+| **Model (`llm.Model`)** | The agent's only interface to an LLM: `Decide` returns exactly one call to one offered tool (D-023). Implemented by the OpenAI-compatible provider in `server/internal/llm/openai`. |
 | **Nudge** | The short "could not be read as a tool call" user message appended before the single retry of a phase. The unreadable output itself is dropped. |
 | **Parked task** | A task that asked the user a question and is waiting for the answer in `data/tasks/parked/`. Holds the request, question, and resume keys; expires after 24h (D-018). |
 | **Agent loop** | `agent.Loop`, the `react` strategy: one tool per model call until `reply`, a `user_ask`, a stall, or the clock (D-025, D-039). |
 | **Category** | A tool's group in the model's menu: `read`, `write`, `external`, or `finish`, derived from MCP annotations (D-026). |
-| **Phase directive / state template** | A user-role message rendered from `prompts/state/<phase>.md` and wrapped in `<phase name="…">`. Only `turn` exists since D-025. |
+| **Phase directive / state template** | A user-role message rendered from `server/prompts/state/<phase>.md` and wrapped in `<phase name="…">`. Only `turn` exists since D-025. |
 | **Plan** | `agent.Plan`: a `Goal` and ordered `steps` of `{title, status}` (`pending` / `active` / `done` / `skipped`). Set by the `plan` tool, exists only for the turn, and only drives the progress message. |
 | **Prefix cache** | LLM-server KV cache reuse when consecutive requests share leading tokens. Why the system message keeps stable sections first and is never rebuilt mid-turn. |
 | **Pinned resource** | A resource a trusted server gives a priority above 0. The host puts its text in every system prompt, highest priority first (D-024). The `system` server pins the prompt fragments at 1; the `memory` server pins `lessons.md` (0.6) and `<memory-files>` (0.5) below them, so per-turn text never precedes stable text (D-010, D-034, D-036). |
@@ -86,7 +86,7 @@
 | **`spoken`** | The plain-text part of `reply`, in tobee's voice. |
 | **Status tools** | `status_summary` and `status_report`. Verbatim tools rendering Reporter output over a relative `window`. The summary is tobee's own activity in the first person; the report is the operator's detail (D-035). |
 | **Strategy** | An `agent.Strategy`: a reasoning scheme that turns a `Turn` into a reply or an await. The agent loop (`react`) is the only one (D-019). |
-| **System prompt** | Pinned resources (`prompts/system/*.md` in filename order), plus `<servers>` and `<context>`. Sent once as message 0. |
+| **System prompt** | Pinned resources (`server/prompts/system/*.md` in filename order), plus `<servers>` and `<context>`. Sent once as message 0. |
 | **Task** | `taskqueue.Task`: an event, a `Resume` if it answers a parked question, and an attempt count. Persisted until done. |
 | **Task queue** | `taskqueue.Queue`, the durable FIFO between ingest and the runtime; also stores parked tasks. |
 | **Trust** | Per-server setting. Trusted servers get scope, show instructions, and may set verbatim/await or feed tasks; untrusted ones may not (D-020). |

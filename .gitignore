@@ -4,3 +4,5 @@
 /tobee.exe
 /data/
 .env.web
+/server/data/
+/server/tobee

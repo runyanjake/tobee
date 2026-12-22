@@ -12,7 +12,7 @@ The next free ID is **D-063**.
 ## Foundations
 
 ### D-001 Standard Go layout
-*In force.* Packages live under `internal/`, the binary is `cmd/tobee`, and the module is `github.com/runyanjake/tobee`.
+*In force.* Packages live under `internal/`, the binary is `server/cmd/tobee`, and the module is `github.com/runyanjake/tobee`.
 **Why:** idiomatic Go.
 
 ### D-002 Memory is sandboxed
@@ -36,7 +36,7 @@ The next free ID is **D-063**.
 **Cost:** a fresh install starts empty.
 
 ### D-006 System prompt is ordered fragments
-*In force.* The system prompt is `prompts/system/*.md`, ordered by numeric prefix, served as pinned resources (D-024).
+*In force.* The system prompt is `server/prompts/system/*.md`, ordered by numeric prefix, served as pinned resources (D-024).
 **Why:** small fragments are easy to edit.
 **Cost:** order is a filename convention.
 
@@ -83,7 +83,7 @@ The next free ID is **D-063**.
 **Cost:** a verbatim result is appended even when the reply isn't about it, so only `status_report` is verbatim (D-046).
 
 ### D-015 MCP is the only tool plane
-*In force.* Built-ins are in-process MCP servers. The host aggregates `tools/list` into one catalog named `<server>_<tool>`, and each server's instructions come from `prompts/servers/`. The loop adds its own `reply` and `plan`.
+*In force.* Built-ins are in-process MCP servers. The host aggregates `tools/list` into one catalog named `<server>_<tool>`, and each server's instructions come from `server/prompts/servers/`. The loop adds its own `reply` and `plan`.
 **Why:** one path for built-in and third-party tools, a catalog that can't drift from what is callable, and names that are valid on every backend (no dots).
 **Cost:** in-process servers can't see the turn's `ctx`, so scope rides in `_meta`.
 
@@ -324,7 +324,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** one indexed read per turn, and a settings change applies from the next message, not mid-turn.
 
 ### D-062 The web app is its own service
-*In force.* The settings web app lives in `web/` (binary `tobee-web`), with its own Dockerfile, compose file and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. Sign-in is a login and password (PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Only an owner links connector accounts.
+*In force.* The repository has three areas: `server/` (the agent and the infrastructure it runs on: containers, LLM sidecar, data volume), `web/` (the settings web app, binary `tobee-web`) and the root `internal/` (only code both use). Each service has its own Dockerfile, compose project (pinned name) and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. Sign-in is a login and password (PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Only an owner links connector accounts.
 **Why:** the web app deploys, restarts and fails independently of the agent, and keeping it server-rendered adds no frontend toolchain.
 **Cost:** two processes on one SQLite file (WAL, one host), and a self-service account link needs verification before members can do it themselves.
 

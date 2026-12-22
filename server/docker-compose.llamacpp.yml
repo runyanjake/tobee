@@ -1,0 +1,34 @@
+# Production deployment against the host's shared llama.cpp server, instead of
+# the Ollama sidecar in docker-compose.ollama.yml. Pick one; both use the same
+# project name and data directory, so never run them together.
+#
+#   cp .env.prod.example .env.prod   # set LLM_BASE_URL=http://llm-server:8080/v1
+#                                    # and LLM_MODEL=qwen2.5-7b
+#   docker compose -f docker-compose.llamacpp.yml up -d --build --remove-orphans
+#
+# Requires the llama_cpp stack to be running: it owns the `ai` network and the
+# `llm-server` container. LLM_MODEL names a section in that stack's models.ini,
+# which also sets the context size. tobee needs at least 12288 tokens, because
+# llama.cpp rejects an oversized prompt with a 400 (D-049).
+# Pinned so the project (and its containers and volumes) keeps one name no
+# matter which directory compose is run from.
+name: tobee
+
+services:
+  tobee:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    env_file:
+      - path: .env.prod
+        required: false
+    networks:
+      - ai
+    volumes:
+      # Same data directory as docker-compose.ollama.yml; see the notes there.
+      - /pwspool/software/tobee:/app/data
+    restart: unless-stopped
+
+networks:
+  ai:
+    external: true
