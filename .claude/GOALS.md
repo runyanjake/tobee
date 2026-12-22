@@ -36,12 +36,12 @@
 
 ## Operational Environment
 
-- **Prod:** one Ubuntu host with an Nvidia GPU, deployed by Jenkins via `docker-compose.ollama.yml`:
+- **Prod:** one Ubuntu host with an Nvidia GPU, deployed by Jenkins via `server/docker-compose.ollama.yml`:
   - containers: `ollama`, a one-shot `ollama-pull`, and `tobee`
   - tobee runs inside its own Alpine image (`build: .`), so the host's userland is not what the process sees — the grep that backs search is the image's, not Ubuntu's (D-043)
   - memory and jobs persist at the host path `/pwspool/software/tobee` (mounted at `/app/data`)
   - models persist in the `ollama-models` volume
-  - alternatively `docker-compose.llamacpp.yml` runs `tobee` alone against the host's shared `llm-server` (D-049)
+  - alternatively `server/docker-compose.llamacpp.yml` runs `tobee` alone against the host's shared `llm-server` (D-049)
 - **Dev:** Docker Compose (`docker-compose.yml`) or `go run ./cmd/tobee`, pointed at LM Studio on the developer's machine.
 - **External dependencies:**
   - Discord gateway and REST API (the bot needs the privileged Message Content intent)

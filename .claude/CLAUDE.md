@@ -16,61 +16,69 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
   - `modernc.org/sqlite` v1.40.0 (pure Go, no cgo; newer versions need Go 1.26)
 - **Package manager:** Go modules. There is no Makefile, task runner, or external linter config.
 - **LLM backend:** any server exposing `/v1/chat/completions` with `response_format: json_schema` (structured output; grammar-constrained on Ollama). Selected entirely by `LLM_*` env vars, including `LLM_PROVIDER` and `LLM_API_KEY` (D-021, D-023).
-  - Dev: LM Studio on the host (`docker-compose.yml`, `host.docker.internal:1234`).
-  - Prod: Ollama container with an Nvidia GPU (`docker-compose.ollama.yml`). The Jenkinsfile deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `docker-compose.llamacpp.yml` instead (D-049).
+  - Dev: LM Studio on the host (`server/docker-compose.yml`, `host.docker.internal:1234`).
+  - Prod: Ollama container with an Nvidia GPU (`server/docker-compose.ollama.yml`). `server/Jenkinsfile` deploys `qwen2.5:7b`. Setting `LLM_BACKEND` to `llamacpp` there uses the host's shared llama.cpp server through `server/docker-compose.llamacpp.yml` instead (D-049).
 - **Container images:** build on `golang:1.25-alpine`, run on `alpine:3.20`.
-- **CI/CD:** Jenkins (`Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are Dockerfile targets, so they run against the image rather than the agent's Go toolchain. The web app has its own pipeline, `web/Jenkinsfile` (a separate Jenkins job): lint, test, compose up of `web/docker-compose.yml`, and a `/healthz` plus sign-in page check.
+- **CI/CD:** Jenkins (`server/Jenkinsfile`). Stages: lint, test, preflight GPU check, `compose up`, health check, boot-log smoke test (`tobee is running` and `discord: connected`), and a Discord webhook notification. Lint and test are `server/Dockerfile` targets, so they run against the image rather than the agent's Go toolchain. The compose projects have pinned names (`tobee`, `tobee-web`), so a compose file's location never changes which containers a deploy replaces. The web app has its own pipeline, `web/Jenkinsfile` (a separate Jenkins job): lint, test, compose up of `web/docker-compose.yml`, and a `/healthz` plus sign-in page check.
 
 ## Directory Structure
 
+One Go module at the root. Three areas: `server/` is the agent and the infrastructure it runs on, `web/` is the settings web app, and the root `internal/` holds the only code both use. Go's `internal` rule enforces the split: `server/internal/…` can't be imported from `web/`.
+
 | Path | Purpose |
 |---|---|
-| `cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. |
-| `internal/event/` | `Event`, `Address`, `Actor`, resume keys. Shared by every layer. |
-| `internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, allowlists. |
-| `internal/taskqueue/` | Durable task queue and parked tasks under `data/tasks/`. |
-| `internal/agent/` | `Runtime`, `Strategy`, `Loop` (the ReAct agent loop with `reply` and `plan` tools), context builder, state templates. |
-| `internal/mcphost/` | MCP host: sessions, catalog, trust, `MCP_SERVER_*` config, resource-subscription source. |
-| `internal/mcpserver/` | Builder for built-in MCP servers (scope from `_meta`, error results, tobee metadata). |
-| `internal/servers/` | Built-in MCP servers: `memory/`, `workspace/`, `reminders/`, `status/`, `user/`, `resources/` (the read path), `system/` (pinned prompts). |
-| `internal/connectors/` | `discord/` and `email/`: each is a source, a delivery channel, and an MCP server. |
-| `internal/delivery/` | `Router` from connector name to `Channel` / `Editor` / `Reactor`. |
-| `internal/llm/` | `Model` interface (`Decide`: choose one tool), message types. `openai/`: the OpenAI-compatible provider (structured output, schema sanitizer, tool menu). |
-| `internal/scheduler/` | `JobManager`: model-created jobs, an ingest source. |
-| `internal/abilities/` | `Reporter` contract and registry behind the `status_*` tools. |
-| `internal/sandboxfs/` | Path-sandboxed filesystem backing memory and workspace areas. |
-| `internal/workspace/` | Parses `WORKSPACE_AREA_*` env vars into sandboxed areas. |
-| `internal/scope/` | Per-turn user/channel scope on `context.Context` and in MCP `_meta`. |
-| `internal/telemetry/` | Log categories and correlation (D-022). |
-| `internal/identity/` | Parses legacy `IDENTITY_<NAME>` env entries, read only to import them as users (D-027). |
-| `internal/store/` | SQLite: `users`, `user_integrations`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
-| `internal/users/` | User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords, the identity import. |
+| `server/` | The agent and its infrastructure: code, prompts, `Dockerfile`, the compose files that start the agent, the LLM sidecar and the persistent data volume (`docker-compose.yml` dev, `docker-compose.ollama.yml` / `docker-compose.llamacpp.yml` prod), `Jenkinsfile`, `.env.example`, `.env.prod.example`. |
+| `server/cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. |
+| `server/internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, allowlists. |
+| `server/internal/taskqueue/` | Durable task queue and parked tasks under `data/tasks/`. |
+| `server/internal/agent/` | `Runtime`, `Strategy`, `Loop` (the ReAct agent loop with `reply` and `plan` tools), context builder, state templates. |
+| `server/internal/mcphost/` | MCP host: sessions, catalog, trust, `MCP_SERVER_*` config, resource-subscription source. |
+| `server/internal/mcpserver/` | Builder for built-in MCP servers (scope from `_meta`, error results, tobee metadata). |
+| `server/internal/servers/` | Built-in MCP servers: `memory/`, `workspace/`, `reminders/`, `status/`, `user/`, `resources/` (the read path), `system/` (pinned prompts). |
+| `server/internal/connectors/` | `discord/` and `email/`: each is a source, a delivery channel, and an MCP server. |
+| `server/internal/delivery/` | `Router` from connector name to `Channel` / `Editor` / `Reactor`. |
+| `server/internal/llm/` | `Model` interface (`Decide`: choose one tool), message types. `openai/`: the OpenAI-compatible provider (structured output, schema sanitizer, tool menu). |
+| `server/internal/scheduler/` | `JobManager`: model-created jobs, an ingest source. |
+| `server/internal/abilities/` | `Reporter` contract and registry behind the `status_*` tools. |
+| `server/internal/workspace/` | Parses `WORKSPACE_AREA_*` env vars into sandboxed areas. |
+| `server/internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-028). |
+| `server/internal/identity/` | Parses legacy `IDENTITY_<NAME>` env entries (D-027). |
+| `server/internal/userimport/` | Imports those entries once as users, moving memory folders and sessions (D-059). |
+| `server/prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-024). |
+| `server/prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
+| `server/prompts/state/` | `turn.md`: the one directive appended after the user's message. |
+| `server/data/` | Dev runtime state (gitignored): `tobee.db`, `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. Prod mounts `/pwspool/software/tobee` here instead. |
 | `web/` | The settings web app, its own service (D-062): `main.go` (`tobee-web`), `server/` (handlers, templates, CSS), `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
-| `internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-028). |
-| `prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-024). |
-| `prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
-| `prompts/state/` | `turn.md`: the one directive appended after the user's message. |
+| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
+| `internal/users/` | Shared. User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
+| `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
+| `internal/scope/`, `internal/event/` | Shared. Per-turn user/channel scope (on `context.Context` and in MCP `_meta`); `Event`, `Address`, `Actor`, resume keys. |
+| `internal/telemetry/` | Shared. Log categories and correlation (D-022). |
 | `static/images/` | Cat photos. Not referenced by code. |
-| `data/` | Runtime state (gitignored): `tobee.db`, `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. |
 | `.claude/` | This knowledge base. |
 
+Code moves into the root `internal/` only when both services need it. Everything else the agent uses lives under `server/internal/`.
+
 ## Developer Workflow Commands
+
+Docker builds run from the repository root (both images need the shared `internal/`); compose files and the agent's native run work from their own directory.
 
 ```bash
 # Install dependencies
 go mod download
 
 # Configure (dev)
-cp .env.example .env            # set DISCORD_TOKEN and/or EMAIL_*; point LLM_BASE_URL at LM Studio
+cp server/.env.example server/.env    # set DISCORD_TOKEN and/or EMAIL_*; point LLM_BASE_URL at LM Studio
 
-# Run natively (godotenv reads ./.env). Outside Docker, use a host URL:
-LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
+# Run natively from server/ (godotenv reads ./.env; prompts/ and data/ resolve there).
+# Outside Docker, use a host URL:
+cd server && LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
 
-# Run in Docker (dev: prompts and data bind-mounted, LLM on host)
-docker compose up --build
+# Run in Docker (dev: the agent plus the web app; prompts and data bind-mounted, LLM on host)
+cd server && docker compose up --build
 
 # Build
-go build ./cmd/tobee
+go build ./server/cmd/tobee ./web
 
 # Test
 go test ./...
@@ -84,24 +92,24 @@ TOBEE_GREP_BINS=/usr/bin/grep go test ./internal/sandboxfs/ -run Conformance -v
 gofmt -w .                      # format
 gofmt -l .                      # must print nothing
 go vet ./...
-docker build --target lint .    # CI lint stage
-docker build --target test .    # CI test stage: go test ./... against the image's GNU grep
+docker build -f server/Dockerfile --target lint .   # agent CI lint stage (whole module)
+docker build -f server/Dockerfile --target test .   # agent CI test stage: go test ./... against the image's GNU grep
 
 # Users: the first owner comes from the shell, everyone else from the web app
-echo 'a long password' | go run ./cmd/tobee user create jake -role owner -password-stdin
-go run ./cmd/tobee user link jake discord 264301820258680834
-go run ./cmd/tobee user list
+cd server && echo 'a long password' | go run ./cmd/tobee user create jake -role owner -password-stdin
+cd server && go run ./cmd/tobee user link jake discord 264301820258680834
+cd server && go run ./cmd/tobee user list
 
-# Settings web app (web/): http://localhost:8080
-WEB_ADDR=:8080 go run ./web
+# Settings web app (web/): http://localhost:8080. Point it at the agent's data.
+DATA_DIR=server/data WEB_ADDR=:8080 go run ./web
 docker build -f web/Dockerfile --target lint .   # web CI lint stage
 docker build -f web/Dockerfile --target test .   # web CI test stage
 docker compose -f web/docker-compose.yml up -d --build   # prod; its Jenkins job uses web/Jenkinsfile
 
-# Prod (Linux + Nvidia GPU)
-cp .env.prod.example .env.prod
-docker compose -f docker-compose.ollama.yml up -d --build
-docker compose -f docker-compose.ollama.yml logs -f tobee
+# Prod (Linux + Nvidia GPU); its Jenkins job uses server/Jenkinsfile
+cp server/.env.prod.example server/.env.prod
+docker compose -f server/docker-compose.ollama.yml up -d --build
+docker compose -f server/docker-compose.ollama.yml logs -f tobee
 ```
 
 ## Agent Guidelines & Guardrails
@@ -129,7 +137,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - Anything in the reasoning chain logs through `telemetry.Log(ctx, level, telemetry.<Category>, …)` with the turn's `ctx`, so it carries `cat`, `task`, `phase`, and `step`. Wrap message and tool text in `telemetry.Content` so it is capped. Plain `slog` calls are fine elsewhere; they are tagged `cat=system` automatically. Don't log the whole conversation per LLM call; `decide` logs only new messages (D-022).
 - Tools live on an MCP server and are exposed as `<server>_<tool>` (`memory_write`). Server names are lowercase `[a-z0-9_-]`. Never use dots: hosted APIs reject them (D-015).
 - Name a server and its tools what the user calls the thing. "Can you list all my reminders" went to `status_summary` because nothing in the catalog said *reminder* — the tools said *schedule* (D-047). An internal package can keep its own name; what the model reads must match the request.
-- A prompt that explains why a tool is unnecessary will stop it being called when it is necessary. `prompts/servers/reminders.md` said the pinned block meant "you don't need to list them", and a request to list went elsewhere (D-047).
+- A prompt that explains why a tool is unnecessary will stop it being called when it is necessary. `server/prompts/servers/reminders.md` said the pinned block meant "you don't need to list them", and a request to list went elsewhere (D-047).
 
 ### Filesystem & memory
 
@@ -152,7 +160,7 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - When the loop stops making progress, take the option away instead of asking it to stop: an identical repeat closes that tool for the turn by leaving it out of the schema (D-033).
 - New reasoning schemes implement `agent.Strategy` and are selected by `AGENT_STRATEGY` (D-019). The runtime owns scope, budget, delivery, and parking; a strategy only fills `Turn.Reply` or `Turn.Await`.
 - Keep the turn budget. There is no cap on tool calls: a turn ends when it replies, when three calls in a row return nothing new, or when the clock runs down to the reply reserve (D-039). Bound the resource that actually breaks — time, context size, progress — never the call count.
-- Every model call goes through `llm.Model.Decide`: the model picks exactly one of the offered tools. The loop offers the MCP catalog plus its own `reply` and `plan`. Never call a provider directly, and keep request shape, output mode, and wire quirks inside `internal/llm/<provider>` (D-023).
+- Every model call goes through `llm.Model.Decide`: the model picks exactly one of the offered tools. The loop offers the MCP catalog plus its own `reply` and `plan`. Never call a provider directly, and keep request shape, output mode, and wire quirks inside `server/internal/llm/<provider>` (D-023).
 - Keep the turn a single loop (D-025). Don't reintroduce fixed phases (a planning call, per-step executors, a synthesis pass); structure the model needs is a tool it can choose, like `plan`.
 - Give every built-in tool honest annotations: `ReadOnly` for reads, `OpenWorld` for anything reaching people or outside systems, `Destructive` for anything that deletes or irreversibly overwrites. Categories are derived from them and only group the menu (D-026); `Destructive` makes the user approve each call (D-029).
 - Output that isn't a valid choice is never appended to the conversation; the phase appends its nudge and retries once.
@@ -169,11 +177,11 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 
 - A deferred action — a fired reminder, a resource notification — runs the full agent loop and retrieves its own context. Don't assemble its message in code or push the payload through the record; give the turn what it needs to find the background (D-041).
 - Every input is an `ingest.Source` emitting `event.Event`s. Register it with the ingest engine in `main.go`; never write to the task queue directly. Give events a stable `ID`: it is the dedup key (D-016).
-- A new external system is a connector under `internal/connectors/<name>/`: a `Source`, a `delivery.Channel` (plus `Editor` / `Reactor` if supported), an MCP server, and a Reporter, all named with one `Name` constant (D-017).
+- A new external system is a connector under `server/internal/connectors/<name>/`: a `Source`, a `delivery.Channel` (plus `Editor` / `Reactor` if supported), an MCP server, and a Reporter, all named with one `Name` constant (D-017).
 - The reply to the event's origin, and progress reactions, are delivered in code, not by tools. Tools are for actions the model chooses, including messages elsewhere and `user_ask` (D-017).
 - Readable content is an MCP resource or resource template with a URI that mirrors its folder path, read through `resources_read`. A `#L<from>-<to>` fragment is parsed in the host and never sent to a server, so range reads work for third-party servers too (D-038). Don't add per-server read tools. Only trusted servers may pin a resource into the system prompt (D-024). From memory, only the capped `lessons.md` is pinned; facts, preferences and transcripts stay tool-read (D-034).
 - Anything that turns a model-supplied path into a file path confines it to its scope root first. `sandboxfs` only confines to its own root.
-- New capabilities are MCP tools, never a side channel. A built-in server uses `internal/mcpserver`, gets a `prompts/servers/<name>.md` instructions file, and is connected with `host.ConnectInProcess`. Every tool needs a real JSON-Schema `InputSchema`; set `ReadOnly` when it doesn't write (D-015).
+- New capabilities are MCP tools, never a side channel. A built-in server uses `server/internal/mcpserver`, gets a `server/prompts/servers/<name>.md` instructions file, and is connected with `host.ConnectInProcess`. Every tool needs a real JSON-Schema `InputSchema`; set `ReadOnly` when it doesn't write (D-015).
 - Third-party tools arrive through `MCP_SERVER_<NAME>_*`, not code. Don't relax trust: untrusted servers get no scope, no prompt instructions, no verbatim/await, and no subscriptions (D-020).
 - A source that admits third-party text (like email) needs an allowlist, enforced in code.
 - Whether an inbound message is for tobee is decided by the connector, and each rule names itself in the log so a dropped message can be explained (D-032). A channel restriction scopes group chatter, never DMs.
@@ -183,19 +191,21 @@ docker compose -f docker-compose.ollama.yml logs -f tobee
 - A prompt never shows a specimen of what the model is asked to produce. The reflect prompt's example lesson came back as the literal lesson seven times, and the turn directive's example reminder came back as the reminder (D-048). Describe the shape; don't write one out.
 - A lesson is never about call mechanics. Code refuses a repeated call and ends a circling turn (D-033, D-039); a lesson saying "use it once" or "vary the tool" fights that guard, and the guard wins while the turn burns steps (D-048). Lessons carry which tool answers what, what to read before acting, an order that worked.
 - Prompts carry no call syntax and no worked argument values: the model copies `tool({args})` as text, and copies a literal example value as a literal value (D-044). Describe what an argument does in words. `TestPromptsCarryNoCallSyntaxOrWorkedArguments` fails on `name(` + `{`/`"` and on any `word=`.
-- Prompt text lives in `prompts/`, not in Go string literals. Existing exceptions:
+- Prompt text lives in `server/prompts/`, not in Go string literals. Existing exceptions:
   - protocol nudges and the `reply` / `plan` / `lessons` schemas in `loop.go`, `reply.go`, `plan.go`, `reflect.go`
   - the `<lessons>` framing in the memory server
   - tool `Description` fields
-  - the tool menu the provider appends to each request (`internal/llm/openai/schema.go`)
+  - the tool menu the provider appends to each request (`server/internal/llm/openai/schema.go`)
   - the `<servers>` / `<context>` scaffolding in `context.go`
   - the workspace area list appended to its instructions
 - Prompts are baked into the prod image (a rebuild ships changes). Dev compose bind-mounts them (a restart picks up changes).
 - LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-050).
-- `.env` is the config surface. New variables go in `.env.example` with a one-line comment and are read in `cmd/tobee/main.go`. Anything the prod deploy needs also goes in `.env.prod.example` and the `Jenkinsfile`'s rendered env file.
+- `.env` is the config surface. New agent variables go in `server/.env.example` with a one-line comment and are read in `server/cmd/tobee/main.go`. Anything the prod deploy needs also goes in `server/.env.prod.example` and `server/Jenkinsfile`'s rendered env file. Web app variables go in `web/.env.example`, `web/main.go` and `web/Jenkinsfile`.
+- Infrastructure the app runs on (containers, the LLM sidecar, data volumes, and any future database or cache service) is defined in `server/`'s compose files. The web app's compose file only starts the web app and mounts the same data directory.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
 - Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
 - A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/server/templates/user.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
+- The two services deploy independently and in any order, and whichever boots first runs pending migrations. A migration must therefore be additive (new tables, or new columns with defaults), so the service still on the older build keeps working until it redeploys. Never rename or drop a column in the same release that stops using it.
 - The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule about who may change what lives in `users.Service`, not in a handler.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 

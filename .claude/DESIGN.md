@@ -60,38 +60,38 @@ flowchart LR
 | Component | Package | Responsibility |
 |---|---|---|
 | `Event`, `Address` | `internal/event` | Normalized inbound event: ID (dedup key), source, kind (`message` / `timer` / `notification`), actor, origin address, message ID, in-reply-to, content. `ResumeKeys` builds the keys that match parked tasks. |
-| `ingest.Engine` | `internal/ingest` | `Register` / `Unregister` sources at any time. Supervises each `Source.Run` and restarts it with backoff (1s doubling to 1m; reset after 1m of health). Dedups on `(source, ID)` over the last 1024 events. Applies per-source actor allowlists. `ingest` Reporter. |
-| `taskqueue.Queue` | `internal/taskqueue` | Durable FIFO. One JSON file per pending task; capacity 256. A task is removed only on `Done` or `Park` (at-least-once). A task dequeued 2 times without finishing is dropped at boot. Also holds parked tasks (24h TTL). `tasks` Reporter. |
-| `agent.Runtime` | `internal/agent/runtime.go` | Serial worker. For each task: attach scope, build the system message, run the strategy, then deliver the reply or park the task. |
-| `Strategy` / `Loop` | `internal/agent` | A reasoning scheme: fills `Turn.Reply` or `Turn.Await`. `Loop` (`react`) is the tool-calling agent loop and the only one (D-019, D-025). |
-| `ContextBuilder` | `internal/agent/context.go` | Builds the system message: prompt fragments, `<servers>`, `<context>`. |
-| `Plan` / `reply` | `internal/agent/plan.go`, `reply.go` | The loop's own tools: `plan` keeps the checklist the user sees; `reply` ends the turn, rendered by `renderReply`. |
-| `mcphost.Host` | `internal/mcphost` | One MCP client session per server. Aggregates `tools/list` into the catalog and refreshes on `notifications/tools/list_changed`. Routes calls with a per-call timeout (30s default) and caps results at 32 KiB. Enforces trust (D-020). `mcp` Reporter. |
-| `mcphost.LoadServers` | `internal/mcphost/config.go` | Parses `MCP_SERVER_<NAME>_*` into external server configs and builds their transports. |
-| `mcphost.ResourceSource` | `internal/mcphost` | Ingest source over `resources/subscribe`. Each update is read and emitted as a `notification` event. |
-| `mcpserver.Server` | `internal/mcpserver` | Builder for built-in servers. Re-attaches scope from `_meta`, turns handler errors into error results, recovers panics, and carries tobee metadata (`tobee/verbatim`, `tobee/await`). |
-| Built-in servers | `internal/servers/{memory,workspace,schedule,status,user,resources,system}` | `memory_*`, `workspace_*`, `reminders_*`, `status_*`, `user_ask`, `resources_*`; `system` serves the pinned prompt resources. |
-| Discord connector | `internal/connectors/discord` | Gateway source (addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message`, `discord` Reporter. |
-| Email connector | `internal/connectors/email` | IMAP poller source (allowlisted senders, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
-| `JobManager` | `internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, one JSON file per job, `schedules` Reporter. |
-| `delivery.Router` | `internal/delivery` | Connector name → `Channel`; optional `Editor` and `Reactor` interfaces. |
-| `llm.Model` | `internal/llm` | The agent's only interface to a model: `Decide(ctx, msgs, tools)` returns exactly one tool call. `ErrInvalidDecision` marks unreadable output (D-023). |
-| OpenAI-compatible provider | `internal/llm/openai` | Implements `llm.Model` with `response_format: json_schema` — no `tools`, no `tool_choice`. Builds the decision schema, sanitizes tool schemas to grammar-safe keywords, appends the tool menu, parses the choice, and reads reasoning and token usage. Bearer key optional. |
-| `abilities.Registry` | `internal/abilities` | Collects `Reporter.Render` output from each subsystem, sorted by name. |
+| `ingest.Engine` | `server/internal/ingest` | `Register` / `Unregister` sources at any time. Supervises each `Source.Run` and restarts it with backoff (1s doubling to 1m; reset after 1m of health). Dedups on `(source, ID)` over the last 1024 events. Applies per-source actor allowlists. `ingest` Reporter. |
+| `taskqueue.Queue` | `server/internal/taskqueue` | Durable FIFO. One JSON file per pending task; capacity 256. A task is removed only on `Done` or `Park` (at-least-once). A task dequeued 2 times without finishing is dropped at boot. Also holds parked tasks (24h TTL). `tasks` Reporter. |
+| `agent.Runtime` | `server/internal/agent/runtime.go` | Serial worker. For each task: attach scope, build the system message, run the strategy, then deliver the reply or park the task. |
+| `Strategy` / `Loop` | `server/internal/agent` | A reasoning scheme: fills `Turn.Reply` or `Turn.Await`. `Loop` (`react`) is the tool-calling agent loop and the only one (D-019, D-025). |
+| `ContextBuilder` | `server/internal/agent/context.go` | Builds the system message: prompt fragments, `<servers>`, `<context>`. |
+| `Plan` / `reply` | `server/internal/agent/plan.go`, `reply.go` | The loop's own tools: `plan` keeps the checklist the user sees; `reply` ends the turn, rendered by `renderReply`. |
+| `mcphost.Host` | `server/internal/mcphost` | One MCP client session per server. Aggregates `tools/list` into the catalog and refreshes on `notifications/tools/list_changed`. Routes calls with a per-call timeout (30s default) and caps results at 32 KiB. Enforces trust (D-020). `mcp` Reporter. |
+| `mcphost.LoadServers` | `server/internal/mcphost/config.go` | Parses `MCP_SERVER_<NAME>_*` into external server configs and builds their transports. |
+| `mcphost.ResourceSource` | `server/internal/mcphost` | Ingest source over `resources/subscribe`. Each update is read and emitted as a `notification` event. |
+| `mcpserver.Server` | `server/internal/mcpserver` | Builder for built-in servers. Re-attaches scope from `_meta`, turns handler errors into error results, recovers panics, and carries tobee metadata (`tobee/verbatim`, `tobee/await`). |
+| Built-in servers | `server/internal/servers/{memory,workspace,schedule,status,user,resources,system}` | `memory_*`, `workspace_*`, `reminders_*`, `status_*`, `user_ask`, `resources_*`; `system` serves the pinned prompt resources. |
+| Discord connector | `server/internal/connectors/discord` | Gateway source (addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message`, `discord` Reporter. |
+| Email connector | `server/internal/connectors/email` | IMAP poller source (allowlisted senders, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
+| `JobManager` | `server/internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, one JSON file per job, `schedules` Reporter. |
+| `delivery.Router` | `server/internal/delivery` | Connector name → `Channel`; optional `Editor` and `Reactor` interfaces. |
+| `llm.Model` | `server/internal/llm` | The agent's only interface to a model: `Decide(ctx, msgs, tools)` returns exactly one tool call. `ErrInvalidDecision` marks unreadable output (D-023). |
+| OpenAI-compatible provider | `server/internal/llm/openai` | Implements `llm.Model` with `response_format: json_schema` — no `tools`, no `tool_choice`. Builds the decision schema, sanitizes tool schemas to grammar-safe keywords, appends the tool menu, parses the choice, and reads reasoning and token usage. Bearer key optional. |
+| `abilities.Registry` | `server/internal/abilities` | Collects `Reporter.Render` output from each subsystem, sorted by name. |
 | `sandboxfs.FS` | `internal/sandboxfs` | Filesystem rooted at one directory. Rejects paths that escape it. Per-instance file size cap. |
 | `telemetry` | `internal/telemetry` | Log categories, a context-carried logger for correlation attributes, content truncation, and the handler that tags untagged records `cat=system` (D-022). |
-| `identity.Directory` | `internal/identity` | Links connector accounts to one person from `IDENTITY_<NAME>`. Unlinked accounts are their own person, `<connector>:<account>` (D-027). |
-| `session.Store` | `internal/session` | Each person's live conversation across connectors: saved to `data/sessions/`, injected as history, archived to memory after `SESSION_IDLE_TIMEOUT` (D-028). |
+| `identity.Directory` | `server/internal/identity` | Links connector accounts to one person from `IDENTITY_<NAME>`. Unlinked accounts are their own person, `<connector>:<account>` (D-027). |
+| `session.Store` | `server/internal/session` | Each person's live conversation across connectors: saved to `data/sessions/`, injected as history, archived to memory after `SESSION_IDLE_TIMEOUT` (D-028). |
 | `scope.UserScope` | `internal/scope` | Connector, user, user name, channel, and thread. Travels on `ctx` in the runtime and as `_meta["tobee/scope"]` to trusted servers. `Dir()` returns the person's memory tree, `users/<person>` (or `users/<connector>/<account>` when unlinked), sanitized. |
 
-### Wiring order (`cmd/tobee/main.go`)
+### Wiring order (`server/cmd/tobee/main.go`)
 
 1. Load `.env`. Read env vars (see the [README](../README.md#configuration--environment-variables)).
 2. Create the LLM client, the memory FS (`DATA_DIR/memory`, 64 KiB cap), and the workspace areas.
 3. Create the abilities registry, delivery router, task queue (`DATA_DIR/tasks`), and ingest engine. Load `IDENTITY_*` into the identity directory, give it to the engine, move any newly linked memory folders (D-027), open the session store (`DATA_DIR/sessions`, `SESSION_IDLE_TIMEOUT`, archiving through the memory server) (D-028), and create the MCP host.
 4. For each configured connector (Discord if `DISCORD_TOKEN`; email if `EMAIL_IMAP_ADDR`), register its delivery channel, ingest source, allowlist, MCP server, and Reporter. Exit if there are none.
 5. Create `JobManager` (`DATA_DIR/scheduler/jobs`) and register it as a source.
-6. Connect the built-in servers `memory`, `status`, `schedule`, `user`, `resources`, `system` (pinned prompts; a load failure is logged, not fatal), and `workspace` (only if areas are configured). Each one's instructions come from `prompts/servers/<name>.md`.
+6. Connect the built-in servers `memory`, `status`, `schedule`, `user`, `resources`, `system` (pinned prompts; a load failure is logged, not fatal), and `workspace` (only if areas are configured). Each one's instructions come from `server/prompts/servers/<name>.md`.
 7. Connect external servers from `MCP_SERVER_*`. A failure is logged and skipped. Register a `ResourceSource` for each server with subscriptions.
 8. Load the system prompt fragments and state templates. If any are missing, log `prompts: MISSING` at ERROR and keep running.
 9. Build the strategy named by `AGENT_STRATEGY` and the runtime.
@@ -183,7 +183,7 @@ flowchart LR
 | `status` | `summary`, `report` | Verbatim. Reporters: `discord`, `email`, `ingest`, `mcp`, `schedules`, `tasks`. `summary` is tobee's own activity in the first person; `report` is the operator's detail (D-035). Neither is where the user's reminders or notes live. |
 | `user` | `ask` | Parks the task (D-018). Needs a user in scope. |
 | `resources` | `list`, `read` | The one read path for every server's resources, routed by the host (D-024). |
-| `system` | none; pinned resources `system://prompt/<file>` | `prompts/system/*.md`, read fresh each turn (D-024). |
+| `system` | none; pinned resources `system://prompt/<file>` | `server/prompts/system/*.md`, read fresh each turn (D-024). |
 | `discord` | `send_message` | Any channel ID. Not for replying to the current conversation. |
 | `email` | `send` | Allowlisted recipients only, enforced in code. |
 
@@ -264,7 +264,7 @@ Replying to the origin is never a tool, and the send tools refuse the current co
 | Source restart backoff | 1s → 1m | `ingest` |
 | Email per poll / body | 20 messages / 16 KiB | `connectors/email` |
 | Memory / workspace file size cap | 64 KiB / 256 KiB | `main.go` / `WORKSPACE_MAX_FILE_SIZE` |
-| Status window | default 1h, max 30d | `internal/servers/status` |
+| Status window | default 1h, max 30d | `server/internal/servers/status` |
 | Discord message length | 2000 chars | `discord/split.go` |
 
 ## Reasoning Patterns
@@ -351,15 +351,15 @@ The model writes item 1 and item 2. Code writes item 3 and item 4, so what the r
 ## Prompt Architecture
 
 - **System message** (built once per request, `ContextBuilder.ComposeSystem`), in order:
-  1. Pinned resources from trusted servers, highest priority first, capped at 32 KiB, read fresh each turn: `prompts/system/*.md` from the `system` server at priority 1 (identity, voice, behaviour, safety, tools), then from the `memory` server the current user's `lessons.md` as `<lessons>` (0.6; guidance, not fact — D-034) and their saved paths as `<memory-files>` (0.5; names only, transcripts counted — D-036), then the `schedule` server's `<reminders>` (0.4; what is waiting — D-041). A turn with no user pins none of the three.
-  2. `<servers>`: each connected server's name, trusted instructions, and tool names. Built-in instructions are `prompts/servers/<name>.md`. The workspace server appends its area list.
+  1. Pinned resources from trusted servers, highest priority first, capped at 32 KiB, read fresh each turn: `server/prompts/system/*.md` from the `system` server at priority 1 (identity, voice, behaviour, safety, tools), then from the `memory` server the current user's `lessons.md` as `<lessons>` (0.6; guidance, not fact — D-034) and their saved paths as `<memory-files>` (0.5; names only, transcripts counted — D-036), then the `schedule` server's `<reminders>` (0.4; what is waiting — D-041). A turn with no user pins none of the three.
+  2. `<servers>`: each connected server's name, trusted instructions, and tool names. Built-in instructions are `server/prompts/servers/<name>.md`. The workspace server appends its area list.
   3. `<context>`: `now` (RFC3339 plus a readable date and time), `tz=<IANA zone>`, source, kind, connector, channel, thread, and user name and ID, or `user=none`. The zone is what lets "4:40pm" become an instant (D-031).
-- **Turn directive** is one user-role message rendered from `prompts/state/turn.md`, wrapped in `<phase name="turn">`. It takes the event's `Kind`, so a `timer` turn is told the note it left itself has come due — one template, no second phase (D-025, D-035).
+- **Turn directive** is one user-role message rendered from `server/prompts/state/turn.md`, wrapped in `<phase name="turn">`. It takes the event's `Kind`, so a `timer` turn is told the note it left itself has come due — one template, no second phase (D-025, D-035).
 - **Prompts carry no call syntax, and no worked arguments.** No `tool({args})` examples anywhere: the local model copied them as text instead of making a tool call (2026-09-28). A literal argument value is copied too — an instruction reading `name="Shopping List"` produced a real search for "shopping list" mid-way through a conversation about reminders (D-044). Tool names appear bare, arguments are described in words, and `TestPromptsCarryNoCallSyntaxOrWorkedArguments` enforces it rather than leaving the rule as prose.
 - **What each file owns.**
-  - `prompts/system/` holds rules true for every turn.
-  - `prompts/servers/` holds how to use one server.
-  - `prompts/state/turn.md` holds how to work a turn: reply early, plan only multi-step work, ask when unclear.
+  - `server/prompts/system/` holds rules true for every turn.
+  - `server/prompts/servers/` holds how to use one server.
+  - `server/prompts/state/turn.md` holds how to work a turn: reply early, plan only multi-step work, ask when unclear.
   - Phase rules placed in the system prompt leak into other phases.
 - **Prefix caching.**
   - Across turns, sections 1–2 are identical until a server connects, disconnects, or changes its tool list.

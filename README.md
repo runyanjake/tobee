@@ -60,6 +60,16 @@ flowchart LR
 
 Architecture, the turn lifecycle, and trust rules are in [.claude/DESIGN.md](.claude/DESIGN.md); decisions are in [.claude/DECISIONS.md](.claude/DECISIONS.md).
 
+## Repository Layout
+
+| Path | What | Deploys with |
+|---|---|---|
+| `server/` | The agent and the infrastructure it runs on: code, prompts, Dockerfile, the compose files that start the agent, the LLM sidecar and the data volume. | `server/Jenkinsfile` |
+| `web/` | The settings web app (`tobee-web`). | `web/Jenkinsfile` |
+| `internal/` | Code both use: the user store and rules, the sandboxed filesystem, scope, logging. | both |
+
+One Go module covers all three. Docker images build from the repository root.
+
 ## Local Dev Prerequisites
 
 - **Go 1.25+** for native runs and tests.
@@ -77,7 +87,7 @@ go mod download
 
 ## Configuration & Environment Variables
 
-Read from `.env` (dev) or `.env.prod` (prod compose). `.env.example` has every variable with comments.
+Read from `.env` (dev) or `.env.prod` (prod compose). `server/.env.example` has every variable with comments.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
@@ -119,10 +129,10 @@ Prod secrets in Jenkins: `tobee-discord-token`, `tobee-log-level`, `discord-pws-
 
 ```bash
 git clone git@github.com:runyanjake/tobee.git
-cd tobee
+cd tobee/server                            # the agent and its infrastructure live here
 cp .env.example .env                       # set DISCORD_TOKEN and/or EMAIL_*; start LM Studio with a tool-capable model
-docker compose up --build                  # prompts and data are bind-mounted; restart to pick up prompt edits
-# or run natively:
+docker compose up --build                  # agent + web app; prompts and data/ are bind-mounted; restart to pick up prompt edits
+# or run natively (from server/):
 LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
 ```
 
@@ -133,41 +143,41 @@ go test ./...
 go test -race ./...
 gofmt -l .                                 # must print nothing
 go vet ./...
-docker build --target lint .               # same lint stage Jenkins runs
+docker build -f server/Dockerfile --target lint .   # same lint stage Jenkins runs (from the repo root)
 ```
 
 ### Production build & run
 
 ```bash
-cp .env.prod.example .env.prod             # set DISCORD_TOKEN and a tool-capable LLM_MODEL
+cp server/.env.prod.example .env.prod             # set DISCORD_TOKEN and a tool-capable LLM_MODEL
 sudo mkdir -p /pwspool/software/tobee && sudo chown "$(id -u):$(id -g)" /pwspool/software/tobee
-docker compose -f docker-compose.ollama.yml up -d --build   # waits for Ollama health and the model pull
+docker compose -f server/docker-compose.ollama.yml up -d --build   # waits for Ollama health and the model pull
 ```
 
 #### Choosing the LLM backend
 
 | Backend | Compose file | `LLM_BASE_URL` | Model set by |
 |---|---|---|---|
-| `ollama` (default) | `docker-compose.ollama.yml` | `http://ollama:11434/v1` | `LLM_MODEL` |
-| `llamacpp` | `docker-compose.llamacpp.yml` | `http://llm-server:8080/v1` | `LLM_MODEL`, a section in the llama_cpp stack's `models.ini` |
+| `ollama` (default) | `server/docker-compose.ollama.yml` | `http://ollama:11434/v1` | `LLM_MODEL` |
+| `llamacpp` | `server/docker-compose.llamacpp.yml` | `http://llm-server:8080/v1` | `LLM_MODEL`, a section in the llama_cpp stack's `models.ini` |
 
-In Jenkins, set `LLM_BACKEND` in the `Jenkinsfile`; it picks the rest. By hand, set `LLM_BASE_URL` and `LLM_MODEL` in `.env.prod` and use the matching compose file, adding `--remove-orphans` when switching so the other backend's containers are removed. The `ollama-models` volume is kept.
+In Jenkins, set `LLM_BACKEND` in the `server/Jenkinsfile`; it picks the rest. By hand, set `LLM_BASE_URL` and `LLM_MODEL` in `.env.prod` and use the matching compose file, adding `--remove-orphans` when switching so the other backend's containers are removed. The `ollama-models` volume is kept.
 
 On the shared `llm-server`, the model needs at least 12288 tokens of context (`ctx-size`; 16384 recommended) because llama.cpp rejects an oversized prompt with a 400. Use a model that chooses tools well: Qwen2.5 7B answered a greeting in one call where Llama 3.1 8B looped until the turn stalled (D-049). It keeps one model loaded at a time, so tobee's first call after another app used a different model waits for a reload.
 
-Jenkins (`Jenkinsfile`) runs the same flow: lint → render `.env.prod` → backend preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
+Jenkins (`server/Jenkinsfile`, set as the agent job's Script Path) runs the same flow: lint → render `.env.prod` → backend preflight → `down` → `up -d --build` → health check → boot-log smoke test → Discord notification.
 
 ### Users and the settings web app
 
 Users, their linked Discord/email accounts and their settings (display name, time zone, locale, role, status, feature flags) live in `data/tobee.db`. The settings web app in `web/` is its own service: people sign in there to change their settings, and owners create, edit, link and delete users. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
 
 ```bash
-# First owner, from the agent's container (or `go run ./cmd/tobee user …` locally)
-docker compose -f docker-compose.ollama.yml exec -T tobee sh -c "echo 'a long password' | ./tobee user create jake -role owner -password-stdin"
-docker compose -f docker-compose.ollama.yml exec tobee ./tobee user link jake discord 264301820258680834
+# First owner, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
+docker compose -f server/docker-compose.ollama.yml exec -T tobee sh -c "echo 'a long password' | ./tobee user create jake -role owner -password-stdin"
+docker compose -f server/docker-compose.ollama.yml exec tobee ./tobee user link jake discord 264301820258680834
 
 # Web app: dev (with the agent) and prod (its own compose project)
-docker compose up --build                                  # http://localhost:8080
+(cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080
 cp web/.env.example web/.env.web
 docker compose -f web/docker-compose.yml up -d --build     # 127.0.0.1:${WEB_PORT:-8080}; put HTTPS in front
 ```
@@ -178,25 +188,25 @@ Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test �
 
 ```bash
 # Tail logs (dev: docker compose logs -f tobee)
-docker compose -f docker-compose.ollama.yml logs -f tobee
+docker compose -f server/docker-compose.ollama.yml logs -f tobee
 
 # Confirm boot: both lines must appear
-docker compose -f docker-compose.ollama.yml logs tobee | grep -E "tobee is running|discord: connected"
+docker compose -f server/docker-compose.ollama.yml logs tobee | grep -E "tobee is running|discord: connected"
 
 # See which MCP servers connected and how many tools the model has
-docker compose -f docker-compose.ollama.yml logs tobee | grep -E "mcphost: (connected|catalog ready)"
+docker compose -f server/docker-compose.ollama.yml logs tobee | grep -E "mcphost: (connected|catalog ready)"
 
 # Follow one category of the reasoning chain (input | thinking | action | output | llm | system)
-docker compose -f docker-compose.ollama.yml logs -f tobee | grep "cat=thinking"
+docker compose -f server/docker-compose.ollama.yml logs -f tobee | grep "cat=thinking"
 
 # Replay one turn end to end (task id from any of its lines)
-docker compose -f docker-compose.ollama.yml logs tobee | grep "task=t-1a2b3c4d"
+docker compose -f server/docker-compose.ollama.yml logs tobee | grep "task=t-1a2b3c4d"
 
 # With LOG_FORMAT=json
-docker compose -f docker-compose.ollama.yml logs --no-log-prefix tobee | jq -c 'select(.cat=="action")'
+docker compose -f server/docker-compose.ollama.yml logs --no-log-prefix tobee | jq -c 'select(.cat=="action")'
 
 # Find protocol violations and failing sources
-docker compose -f docker-compose.ollama.yml logs tobee | grep -E "PROTOCOL VIOLATION|ingest: source stopped"
+docker compose -f server/docker-compose.ollama.yml logs tobee | grep -E "PROTOCOL VIOLATION|ingest: source stopped"
 
 # Inspect queued and parked tasks, memory, and scheduled jobs on the prod host
 ls /pwspool/software/tobee/tasks/pending /pwspool/software/tobee/tasks/parked
@@ -204,11 +214,11 @@ ls -R /pwspool/software/tobee/memory
 cat /pwspool/software/tobee/scheduler/jobs/*.json
 
 # Check which models Ollama has pulled
-docker compose -f docker-compose.ollama.yml exec ollama ollama list
+docker compose -f server/docker-compose.ollama.yml exec ollama ollama list
 
 # Restart after prompt or config changes (prod prompts are baked in: rebuild)
-docker compose -f docker-compose.ollama.yml up -d --build tobee
+docker compose -f server/docker-compose.ollama.yml up -d --build tobee
 
 # Stop (named volumes and data persist)
-docker compose -f docker-compose.ollama.yml down
+docker compose -f server/docker-compose.ollama.yml down
 ```

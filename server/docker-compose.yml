@@ -1,0 +1,39 @@
+# Development: the agent and the settings web app, built from the repo root.
+# Run from this directory (server/), with server/.env (copy .env.example):
+#   docker compose up --build
+# server/data/ holds everything persistent: tobee.db (users, settings),
+# memory, jobs, tasks and sessions.
+# Pinned so the project (and its containers and volumes) keeps one name no
+# matter which directory compose is run from.
+name: tobee
+
+services:
+  tobee:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    env_file: .env
+    volumes:
+      # Live-reloadable prompts.
+      - ./prompts:/app/prompts
+      # Persist the database, memory, scheduled jobs, and queued tasks.
+      - ./data:/app/data
+    extra_hosts:
+      # Allows the container to reach LM Studio on the host machine.
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # The settings web app (web/). Shares ./data with the agent: users and
+  # settings live in data/tobee.db. http://localhost:8080
+  tobee-web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    env_file: .env
+    environment:
+      - WEB_ADDR=:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

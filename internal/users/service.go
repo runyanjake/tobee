@@ -74,7 +74,7 @@ func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
 			return store.User{}, err
 		}
 	}
-	u, err := s.DB.Admin().CreateUser(ctx, login, set, s.provision)
+	u, err := s.DB.Admin().CreateUser(ctx, login, set, s.Provision)
 	if err != nil {
 		return store.User{}, err
 	}
@@ -87,8 +87,8 @@ func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
 	return u, nil
 }
 
-// provision creates the user's memory folder (D-056).
-func (s *Service) provision(id string) error {
+// Provision creates the user's memory folder (D-056).
+func (s *Service) Provision(id string) error {
 	if s.Memory == nil {
 		return nil
 	}
@@ -185,7 +185,7 @@ func (s *Service) Link(ctx context.Context, actor store.User, targetID, connecto
 	if err != nil {
 		return store.Integration{}, err
 	}
-	s.adopt(targetID, scope.UserScope{Connector: in.Connector, User: in.AccountID}.Dir())
+	s.Adopt(targetID, scope.UserScope{Connector: in.Connector, User: in.AccountID}.Dir())
 	slog.Info("users: account linked", "user", targetID, "connector", in.Connector, "account", in.AccountID, "by", actor.ID)
 	return in, nil
 }
@@ -225,10 +225,10 @@ func (s *Service) Authenticate(ctx context.Context, login, password string) (sto
 
 var errBadLogin = errors.New("wrong login or password")
 
-// adopt moves the files of a folder kept under a connector account into the
+// Adopt moves the files of a folder kept under a connector account into the
 // user's tree. A name the user already has is left in place and logged, so
 // nothing is overwritten.
-func (s *Service) adopt(userID, legacy string) {
+func (s *Service) Adopt(userID, legacy string) {
 	if s.Memory == nil || !s.Memory.DirExists(legacy) {
 		return
 	}
@@ -245,6 +245,15 @@ func (s *Service) adopt(userID, legacy string) {
 		}
 	}
 	slog.Info("users: account folder merged", "user", userID, "from", legacy, "to", target, "files", len(files))
+}
+
+// ValidLogin reports whether login is usable as-is.
+func ValidLogin(login string) bool { return loginRe.MatchString(login) }
+
+// DefaultSettings are what a new user starts with.
+func (s *Service) DefaultSettings(displayName string) store.Settings {
+	return store.Settings{DisplayName: displayName, Role: store.RoleMember, Status: store.StatusActive,
+		Timezone: s.defaultTimezone(), Locale: "en-US"}
 }
 
 func (s *Service) defaultTimezone() string {
