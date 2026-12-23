@@ -70,6 +70,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("GET /settings", s.authed(s.showSettings))
 	s.mux.HandleFunc("POST /settings", s.authed(s.updateSettings))
 	s.mux.HandleFunc("POST /settings/password", s.authed(s.setPassword))
+	s.mux.HandleFunc("POST /settings/link", s.authed(s.startLink))
 	s.mux.HandleFunc("POST /settings/integrations/{iid}/delete", s.authed(s.unlink))
 	s.mux.HandleFunc("POST /settings/delete", s.authed(s.deleteAccount))
 	return s, nil
@@ -252,24 +253,55 @@ var notices = map[string]string{
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form *store.Settings) {
-	h := s.cfg.Users.DB.For(rq.me.ID)
-	u, err := h.Get(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	links, err := h.Integrations(r.Context())
+	data, err := s.settingsData(r, rq)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	if form != nil {
-		u.Settings = *form
+		data["User"].(*store.User).Settings = *form
 	}
-	s.render(w, code, "settings", map[string]any{
-		"Me": rq.me, "CSRF": rq.csrf, "User": u, "Links": links,
-		"Error": msg, "Notice": notices[r.URL.Query().Get("ok")],
-	})
+	data["Error"] = msg
+	s.render(w, code, "settings", data)
+}
+
+func (s *Server) settingsData(r *http.Request, rq request) (map[string]any, error) {
+	h := s.cfg.Users.DB.For(rq.me.ID)
+	u, err := h.Get(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	links, err := h.Integrations(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	data := map[string]any{
+		"Me": rq.me, "CSRF": rq.csrf, "User": &u, "Links": links,
+		"Notice": notices[r.URL.Query().Get("ok")],
+	}
+	if exp, ok := s.cfg.Users.PendingLink(r.Context(), u.ID); ok {
+		data["PendingUntil"] = exp.In(users.Location(u, time.Local))
+	}
+	return data, nil
+}
+
+// The code is shown only in this response: it is stored hashed, and a redirect
+// would put it in a URL.
+func (s *Server) startLink(w http.ResponseWriter, r *http.Request, rq request) {
+	code, _, err := s.cfg.Users.StartLink(r.Context(), rq.me.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data, err := s.settingsData(r, rq)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data["LinkCode"] = code
+	data["LinkMinutes"] = int(users.LinkCodeTTL.Minutes())
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, http.StatusOK, "settings", data)
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq request) {
@@ -370,7 +402,8 @@ func statusFor(err error) int {
 }
 
 var funcs = template.FuncMap{
-	"date": func(t time.Time) string { return t.Format("2 Jan 2006") },
+	"date":  func(t time.Time) string { return t.Format("2 Jan 2006") },
+	"clock": func(t time.Time) string { return t.Format("15:04 MST") },
 }
 
 func randomToken() string {

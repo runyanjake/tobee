@@ -12,6 +12,7 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 	"github.com/runyanjake/tobee/internal/scope"
 	"github.com/runyanjake/tobee/server/internal/ingest"
+	"github.com/runyanjake/tobee/server/internal/linking"
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
 )
 
@@ -31,6 +32,7 @@ type Config struct {
 type Mailbox struct {
 	cfg     Config
 	allowed map[string]bool
+	link    linking.Linker
 
 	mu       sync.Mutex
 	subjects map[string]string
@@ -62,6 +64,9 @@ func New(cfg Config) (*Mailbox, error) {
 }
 
 func (m *Mailbox) Name() string { return Name }
+
+// Call before Run.
+func (m *Mailbox) SetLinker(l linking.Linker) { m.link = l }
 
 func (m *Mailbox) Allowed() []string {
 	out := make([]string, 0, len(m.allowed))
@@ -104,8 +109,28 @@ func (m *Mailbox) pollOnce(emit ingest.Emit) {
 			m.subjects[msg.MessageID] = msg.Subject
 		}
 		m.mu.Unlock()
-		emit(msg.event())
+		ev := msg.event()
+		if m.handleLinkCode(ev) {
+			continue
+		}
+		emit(ev)
 	}
+}
+
+// Only allowlisted senders reach here, and the sender is the From header, which
+// identity resolution trusts the same way.
+func (m *Mailbox) handleLinkCode(ev event.Event) bool {
+	if m.link == nil {
+		return false
+	}
+	reply, ok := m.link(context.Background(), ev.Actor.ID, ev.Content, true)
+	if !ok {
+		return false
+	}
+	if _, err := m.Send(context.Background(), ev.Origin, reply); err != nil {
+		slog.Warn("email: link reply failed", "to", ev.Origin.Channel, "err", err)
+	}
+	return true
 }
 
 func (m *Mailbox) Send(_ context.Context, to event.Address, text string) (string, error) {

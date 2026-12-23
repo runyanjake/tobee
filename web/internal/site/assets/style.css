@@ -22,6 +22,7 @@ form.inline { display: inline; }
 table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--line); }
 .hint { color: var(--muted); margin: 0; font-size: .9em; }
+.code { font-family: ui-monospace, monospace; font-size: 1.15em; letter-spacing: .05em; user-select: all; }
 .error { color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: .5rem .75rem; }
 .notice { color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: .5rem .75rem; }
 .danger-zone { border-color: var(--danger); }

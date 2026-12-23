@@ -45,6 +45,8 @@ type Integration struct {
 	Connector string
 	AccountID string
 	CreatedAt time.Time
+	// Zero when the backend made the link without verification.
+	VerifiedAt time.Time
 }
 
 const userCols = `id, login, settings_version, first_name, last_name, status, timezone, locale, feature_flags, created_at, updated_at`
@@ -171,6 +173,47 @@ func (a *Admin) Link(ctx context.Context, userID, connector, account string) (In
 	return Integration{ID: id, UserID: userID, Connector: connector, AccountID: account, CreatedAt: time.Unix(t, 0)}, nil
 }
 
+// The code is spent only when the link is made, so a refused link can be retried
+// with the same code until it expires.
+func (a *Admin) ConfirmLink(ctx context.Context, codeHash, connector, account string) (Integration, error) {
+	connector, account = NormalizeAccount(connector, account)
+	if connector == "" || account == "" {
+		return Integration{}, fmt.Errorf("store: confirm link: connector and account are required")
+	}
+	in := Integration{Connector: connector, AccountID: account}
+	err := runTx(ctx, a.db, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT c.user_id FROM link_codes c JOIN users u ON u.id = c.user_id
+			WHERE c.code_hash = ? AND c.expires_at >= ? AND u.status = ?`, codeHash, now(), StatusActive).Scan(&in.UserID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		t := now()
+		res, err := tx.ExecContext(ctx, `INSERT INTO user_integrations (user_id, connector, account_id, created_at, verified_at)
+			VALUES (?, ?, ?, ?, ?)`, in.UserID, connector, account, t, t)
+		if err != nil {
+			return uniqueErr(err)
+		}
+		in.ID, _ = res.LastInsertId()
+		in.CreatedAt, in.VerifiedAt = time.Unix(t, 0), time.Unix(t, 0)
+		_, err = tx.ExecContext(ctx, `DELETE FROM link_codes WHERE code_hash = ?`, codeHash)
+		return err
+	})
+	if err != nil {
+		return Integration{}, fmt.Errorf("store: confirm link: %w", err)
+	}
+	return in, nil
+}
+
+func (a *Admin) DeleteLinkCode(ctx context.Context, codeHash string) error {
+	if _, err := a.db.ExecContext(ctx, `DELETE FROM link_codes WHERE code_hash = ?`, codeHash); err != nil {
+		return fmt.Errorf("store: delete link code: %w", err)
+	}
+	return nil
+}
+
 func (a *Admin) Unlink(ctx context.Context, userID string, integrationID int64) error {
 	res, err := a.db.ExecContext(ctx, `DELETE FROM user_integrations WHERE id = ? AND user_id = ?`, integrationID, userID)
 	if err != nil {
@@ -287,9 +330,38 @@ func (s *Scoped) SetPasswordHash(ctx context.Context, hash string) error {
 	return err
 }
 
+// A user holds at most one pending code; a new one replaces it.
+func (s *Scoped) CreateLinkCode(ctx context.Context, codeHash string, expires time.Time) error {
+	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM link_codes WHERE user_id = ? OR expires_at < ?`, s.id, now()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO link_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)`,
+			codeHash, s.id, expires.Unix())
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: create link code: %w", err)
+	}
+	return nil
+}
+
+func (s *Scoped) PendingLinkCode(ctx context.Context) (time.Time, error) {
+	var exp int64
+	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM link_codes WHERE user_id = ? AND expires_at >= ?`,
+		s.id, now()).Scan(&exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("store: pending link code: %w", err)
+	}
+	return time.Unix(exp, 0), nil
+}
+
 func (s *Scoped) Integrations(ctx context.Context) ([]Integration, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, user_id, connector, account_id, created_at FROM user_integrations WHERE user_id = ? ORDER BY connector, account_id`, s.id)
+		`SELECT id, user_id, connector, account_id, created_at, COALESCE(verified_at, 0) FROM user_integrations WHERE user_id = ? ORDER BY connector, account_id`, s.id)
 	if err != nil {
 		return nil, fmt.Errorf("store: integrations: %w", err)
 	}
@@ -297,11 +369,14 @@ func (s *Scoped) Integrations(ctx context.Context) ([]Integration, error) {
 	var out []Integration
 	for rows.Next() {
 		var in Integration
-		var created int64
-		if err := rows.Scan(&in.ID, &in.UserID, &in.Connector, &in.AccountID, &created); err != nil {
+		var created, verified int64
+		if err := rows.Scan(&in.ID, &in.UserID, &in.Connector, &in.AccountID, &created, &verified); err != nil {
 			return nil, err
 		}
 		in.CreatedAt = time.Unix(created, 0)
+		if verified != 0 {
+			in.VerifiedAt = time.Unix(verified, 0)
+		}
 		out = append(out, in)
 	}
 	return out, rows.Err()

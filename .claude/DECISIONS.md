@@ -7,7 +7,7 @@ Every design decision currently in force, numbered in the order it was made. Cod
 - Rejected designs are in [DESIGN.md](DESIGN.md#rejected-alternatives). History is in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - The list was renumbered on 2026-12-20 to close gaps left by retired decisions. Commit messages from before that use the old numbers; the [old ID index](#old-id-index) maps them.
 
-The next free ID is **D-065**.
+The next free ID is **D-066**.
 
 ## Foundations
 
@@ -324,19 +324,24 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** one indexed read per turn, and a settings change applies from the next message, not mid-turn.
 
 ### D-062 The web app is its own service
-*In force.* The repository has three areas: `server/` (the agent and the infrastructure it runs on: containers, LLM sidecar, data volume), `web/` (the settings web app, binary `tobee-web`) and the root `internal/` (only code both use). Each service has its own Dockerfile, compose project (pinned name) and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. People sign themselves up (`/signup`, closable with `WEB_SIGNUP=false`, gated by `WEB_SIGNUP_CODE`). Sign-in is an email and password (D-064, PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Failed sign-ins are throttled in memory per email and per client IP with exponential backoff (PWS-113); the client IP comes from `X-Forwarded-For` only when `WEB_TRUST_PROXY=true`. Connector accounts are linked from the backend until linking is verified (PWS-111).
+*In force.* The repository has three areas: `server/` (the agent and the infrastructure it runs on: containers, LLM sidecar, data volume), `web/` (the settings web app, binary `tobee-web`) and the root `internal/` (only code both use). Each service has its own Dockerfile, compose project (pinned name) and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. People sign themselves up (`/signup`, closable with `WEB_SIGNUP=false`, gated by `WEB_SIGNUP_CODE`). Sign-in is an email and password (D-064, PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Failed sign-ins are throttled in memory per email and per client IP with exponential backoff (PWS-113); the client IP comes from `X-Forwarded-For` only when `WEB_TRUST_PROXY=true`. Users link their own Discord and email accounts with a one-time code (D-065).
 **Why:** the web app deploys, restarts and fails independently of the agent, and keeping it server-rendered adds no frontend toolchain.
-**Cost:** two processes on one SQLite file (WAL, one host), and linking a Discord or email account needs the backend until it can be verified.
+**Cost:** two processes on one SQLite file (WAL, one host).
 
 ### D-063 Users are independent silos
-*In force.* Every user signs up and uses tobee on their own. There are no roles, no admin or owner users, and no user acts on another: the web app only ever acts on the signed-in user, and no URL names a user. Changes to anyone else's data (disabling a user, linking an account, fixing a record) are made from the backend: the `tobee user` command, a future backend-only admin API, or direct database access. `users.role` is no longer read or written and is dropped in a later release (D-059). This replaces the owner/member roles of the first PWS-109 build, and D-053's owner-only `shared/` writes become backend-only.
+*In force.* Every user signs up and uses tobee on their own. There are no roles, no admin or owner users, and no user acts on another: the web app only ever acts on the signed-in user, and no URL names a user. Changes to anyone else's data (disabling a user, linking an account for someone, fixing a record) are made from the backend: the `tobee user` command, a future backend-only admin API, or direct database access. `users.role` is no longer read or written and is dropped in a later release (D-059). This replaces the owner/member roles of the first PWS-109 build, and D-053's owner-only `shared/` writes become backend-only.
 **Why:** users are not managed by other users; one admin user would be the one account whose compromise reaches everyone.
-**Cost:** operator work needs shell or database access to the host, and unverified account linking can't be offered to users yet.
+**Cost:** operator work needs shell or database access to the host.
 
 ### D-064 Sign in with an email; a user is named by first and last name
 *In force.* A user signs in with their email address and password; there is no username. Sign-up asks only for first name, last name (optional), email and password, and everything else is set later in settings. Emails are trimmed and lowercased, and must be a bare address with a dotted domain. The email lives in the existing `users.login` column (unique), so no column is renamed; `first_name` and `last_name` were added by migration 2, which copied each existing `display_name` into `first_name`. `display_name` is still written as the full name and dropped in a later release (D-059). A user created before this, or imported from `IDENTITY_<NAME>`, keeps their old login until the backend sets an email with `tobee user email <old> <new>`.
 **Why:** the sign-in page asked for a "Login" without saying what that was, and a username added nothing a name and an email don't already give.
 **Cost:** users from before the change can't sign in to the web app until an email is set for them, and email changes are backend-only for now (no verification flow).
+
+### D-065 Users link their own accounts with a one-time code
+*In force.* On `/settings` a user gets a code (`TOBEE-XXXX-XXXX`, 40 random bits, valid 15 minutes, stored as a SHA-256 hash in `link_codes`, one pending per user; a new one replaces it). They send it to tobee from the account to link: a Discord DM, or an email from the address. The connector looks for a code in every inbound message before it emits anything, so the message never becomes a task or reaches the model; it confirms the link (or refuses it) with a code-written reply. The link is the account the connector authenticated as the sender, written with `user_integrations.verified_at` (migration 4, NULL for backend links). A code is spent only when the link is made: an unknown, expired or replaced code, a disabled user, or an account already linked to anyone is refused and the code, if valid, stays usable until it expires. A code seen in a Discord guild channel is revoked, since anyone reading it could link their own account to its owner. Linking merges the account's old unlinked memory folder, as a backend link does. `tobee user link` stays for operator fixes.
+**Why:** users are silos (D-063) and must be able to link without the operator, but a self-link the account's owner didn't prove would hand that account's messages and memory to whoever claimed it.
+**Cost:** email proof rests on the `From` header, the same trust identity resolution already gives it, and only addresses on `EMAIL_ALLOWED` can link, because other mail is never read. A Discord user not on `DISCORD_ALLOWED_USERS` can link but is still dropped at ingest. Codes have no attempt limit; 40 bits over 15 minutes is out of reach at Discord and email rates.
 
 ## Old ID index
 

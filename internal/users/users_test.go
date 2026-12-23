@@ -244,3 +244,67 @@ func TestSetEmailMovesTheSignIn(t *testing.T) {
 		t.Fatalf("Authenticate() = %+v, %v", got, err)
 	}
 }
+
+func TestFindLinkCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"tobee-ab2c-k9zz": "TOBEE-AB2C-K9ZZ",
+		"Subject: link\n\nmy code is TOBEE-AB2C-K9ZZ thanks": "TOBEE-AB2C-K9ZZ",
+	} {
+		if got, ok := FindLinkCode(in); !ok || got != want {
+			t.Errorf("FindLinkCode(%q) = %q, %v", in, got, ok)
+		}
+	}
+	for _, in := range []string{"hi tobee", "tobee-abc-defg", "xtobee-abcd-efgh", "tobee-abcd-efghi"} {
+		if got, ok := FindLinkCode(in); ok {
+			t.Errorf("FindLinkCode(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestSelfLinkWithACode(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	s.Memory.Write("users/discord/123/notes.md", "old notes")
+	code, exp, err := s.StartLink(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, ok := FindLinkCode("here: " + strings.ToLower(code)); !ok || found != code {
+		t.Fatalf("issued code %q not recognised (%q)", code, found)
+	}
+	if got, ok := s.PendingLink(ctx, u.ID); !ok || got.Unix() != exp.Unix() {
+		t.Fatalf("PendingLink = %v, %v", got, ok)
+	}
+	if _, err := s.ConfirmLink(ctx, "discord", "123", "TOBEE-AAAA-AAAA"); !errors.Is(err, ErrLinkCode) {
+		t.Fatalf("wrong code: err = %v", err)
+	}
+	if _, err := s.ConfirmLink(ctx, "discord", "123", strings.ToLower(code)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Memory.Read("users/" + u.ID + "/notes.md"); got != "old notes" {
+		t.Fatalf("account folder not merged: %q", got)
+	}
+	if _, ok := s.PendingLink(ctx, u.ID); ok {
+		t.Fatal("code still pending after use")
+	}
+	if _, err := s.ConfirmLink(ctx, "email", "j@example.com", code); !errors.Is(err, ErrLinkCode) {
+		t.Fatalf("reused code: err = %v", err)
+	}
+	if id := NewDirectory(s.DB).Person("discord", "123"); id != u.ID {
+		t.Fatalf("Person() = %q", id)
+	}
+}
+
+func TestRevokedCodeStopsWorking(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	code, _, _ := s.StartLink(ctx, u.ID)
+	if err := s.RevokeLinkCode(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfirmLink(ctx, "discord", "1", code); !errors.Is(err, ErrLinkCode) {
+		t.Fatalf("revoked code: err = %v", err)
+	}
+}

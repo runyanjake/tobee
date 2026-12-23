@@ -292,3 +292,37 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("healthz = %d", resp.StatusCode)
 	}
 }
+
+var linkCodeRe = regexp.MustCompile(`TOBEE-[A-Z0-9]{4}-[A-Z0-9]{4}`)
+
+func TestStartLinkShowsACodeOnce(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.signIn("jake")
+	if _, body := b.get("/settings"); !strings.Contains(body, "Link an account") {
+		t.Fatalf("no link form:\n%s", body)
+	}
+	if code, _ := b.post("/settings/link", url.Values{"csrf": {"wrong"}}); code != http.StatusForbidden {
+		t.Fatalf("link without csrf: %d", code)
+	}
+	code, body := b.post("/settings/link", url.Values{})
+	linkCode := linkCodeRe.FindString(body)
+	if code != http.StatusOK || linkCode == "" {
+		t.Fatalf("start link: %d\n%s", code, body)
+	}
+	_, body = b.get("/settings")
+	if strings.Contains(body, linkCode) || !strings.Contains(body, "A link code is waiting until") {
+		t.Fatalf("reload should show only that a code is pending:\n%s", body)
+	}
+	if _, err := s.svc.ConfirmLink(context.Background(), "discord", "77", linkCode); err != nil {
+		t.Fatal(err)
+	}
+	_, body = b.get("/settings")
+	if !strings.Contains(body, "<td>77</td>") || strings.Contains(body, "by the operator") || strings.Contains(body, "waiting until") {
+		t.Fatalf("linked account not shown as verified:\n%s", body)
+	}
+	s.svc.Link(context.Background(), me.ID, "email", "jake@example.com")
+	if _, body = b.get("/settings"); !strings.Contains(body, "by the operator") {
+		t.Fatalf("backend link not marked:\n%s", body)
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/runyanjake/tobee/server/internal/delivery"
 	"github.com/runyanjake/tobee/server/internal/identity"
 	"github.com/runyanjake/tobee/server/internal/ingest"
+	"github.com/runyanjake/tobee/server/internal/linking"
 	"github.com/runyanjake/tobee/server/internal/llm"
 	"github.com/runyanjake/tobee/server/internal/llm/openai"
 	"github.com/runyanjake/tobee/server/internal/mcphost"
@@ -107,6 +108,7 @@ func main() {
 	}
 	directory := users.NewDirectory(db)
 	engine.SetIdentities(directory.Person)
+	linker := &linking.Confirmer{Users: userSvc}
 	memoryserver.MigrateReserved(memFS)
 
 	host := mcphost.New()
@@ -123,6 +125,7 @@ func main() {
 		if err != nil {
 			fatal("discord: init failed", err)
 		}
+		bot.SetLinker(linker.For(discord.Name))
 		out.Register(discord.Name, bot)
 		mustRegister(engine, bot)
 		engine.Allow(discord.Name, splitList(os.Getenv("DISCORD_ALLOWED_USERS")))
@@ -143,6 +146,7 @@ func main() {
 		if err != nil {
 			fatal("email: init failed", err)
 		}
+		mb.SetLinker(linker.For(email.Name))
 		out.Register(email.Name, mb)
 		mustRegister(engine, mb)
 		engine.Allow(email.Name, mb.Allowed())
