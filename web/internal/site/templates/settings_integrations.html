@@ -2,6 +2,41 @@
 {{template "subnav" .}}
 <h1>{{.Title}}</h1>
 
+<h2>Discord</h2>
+{{if not .DiscordOn}}<p class="notice" role="status">Discord is turned off — turn it on in <a href="/settings/features">Features</a>. You can still manage your channels.</p>{{end}}
+<ol class="steps">
+  <li>Add tobee to a server you manage (needs <em>Manage Server</em> there).
+    {{if .InstallURL}}<a href="{{.InstallURL}}" rel="noopener">Add tobee to a Discord server</a>{{else}}<span class="hint">Ask the operator to add tobee to your server.</span>{{end}}</li>
+  <li>Link your Discord account by DMing tobee the code below. You must share a server with tobee to DM it.</li>
+  <li>Add the channels tobee should answer in. Turn on Developer Mode (User Settings → Advanced), then right-click a channel → <em>Copy Channel ID</em>.</li>
+</ol>
+
+<h3>Channels</h3>
+<table>
+  <thead><tr><th>Label</th><th>Channel ID</th><th></th></tr></thead>
+  <tbody>
+  {{range .Channels}}
+    <tr>
+      <td>{{.Label}}</td><td class="code">{{.ChannelID}}</td>
+      <td>
+        <form method="post" action="/settings/integrations/discord/channels/{{.ID}}/delete" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button type="submit" class="link danger">Remove</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="3">No channels yet. tobee answers only your DMs.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+<form method="post" action="/settings/integrations/discord/channels" class="card row">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Channel ID <input name="channel_id" value="{{.ChannelID}}" required inputmode="numeric"></label>
+  <label>Label (optional) <input name="label" value="{{.Label}}" maxlength="64"></label>
+  <button type="submit">Add channel</button>
+</form>
+
 <h2>Linked accounts</h2>
 <p class="hint">tobee knows it's you when you write from one of these accounts.</p>
 <table>

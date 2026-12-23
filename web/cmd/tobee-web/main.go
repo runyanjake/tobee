@@ -41,6 +41,8 @@ func main() {
 		SignupCode:     os.Getenv("WEB_SIGNUP_CODE"),
 
 		TrustProxy: strings.EqualFold(os.Getenv("WEB_TRUST_PROXY"), "true"),
+
+		DiscordApplicationID: strings.TrimSpace(os.Getenv("DISCORD_APPLICATION_ID")),
 	})
 	if err != nil {
 		fatal("web: init failed", err)

@@ -275,11 +275,178 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 
 func TestPostsNeedTheCSRFToken(t *testing.T) {
 	s := newSite(t)
-	s.user("jake")
+	me := s.user("jake")
+	c, _ := s.svc.AddDiscordChannel(context.Background(), me.ID, "123456789012345678", "")
 	b := s.signIn("jake")
 	code, _ := b.post("/settings/user", url.Values{"csrf": {"forged"}, "version": {"1"}, "first_name": {"x"}})
 	if code != http.StatusForbidden {
 		t.Fatalf("forged csrf: %d", code)
+	}
+	for _, path := range []string{
+		"/settings/features/discord",
+		"/settings/integrations/discord/channels",
+		"/settings/integrations/discord/channels/" + strconv.FormatInt(c.ID, 10) + "/delete",
+	} {
+		form := url.Values{"enabled": {"off"}, "channel_id": {"223456789012345678"}}
+		if code, _ := b.post(path, url.Values{"csrf": {""}, "enabled": form["enabled"], "channel_id": form["channel_id"]}); code != http.StatusForbidden {
+			t.Fatalf("%s without csrf: %d", path, code)
+		}
+		if code, loc := s.newBrowser().noFollow(http.MethodPost, path, form); code != http.StatusSeeOther || loc != "/login" {
+			t.Fatalf("%s without a session: %d %q", path, code, loc)
+		}
+	}
+	u, _ := s.svc.DB.For(me.ID).Get(context.Background())
+	if !users.Enabled(u, "discord") || len(u.DiscordChannels) != 1 || u.DiscordChannels[0] != c.ChannelID {
+		t.Fatalf("a refused post changed something: %+v", u)
+	}
+}
+
+func TestFeaturesToggle(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.signIn("jake")
+	h := s.svc.DB.For(me.ID)
+	ctx := context.Background()
+
+	_, body := b.get("/settings/features")
+	for _, want := range []string{"Discord", "Talk to tobee in Discord DMs", `action="/settings/features/discord"`,
+		`name="enabled" value="off"`, "Turn off", "Email", "Coming soon"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("features page lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `action="/settings/features/email"`) {
+		t.Fatalf("unavailable feature has a toggle:\n%s", body)
+	}
+
+	before, _ := h.Get(ctx)
+	if code, loc := b.noFollow(http.MethodPost, "/settings/features/discord", url.Values{"enabled": {"off"}}); code != http.StatusSeeOther || loc != "/settings/features?ok=feature_off" {
+		t.Fatalf("turn off: %d %q", code, loc)
+	}
+	u, _ := h.Get(ctx)
+	if users.Enabled(u, "discord") || u.Version != before.Version+1 {
+		t.Fatalf("after off: %+v", u)
+	}
+	_, body = b.get("/settings/features?ok=feature_off")
+	if !strings.Contains(body, "Feature turned off") || !strings.Contains(body, `name="enabled" value="on"`) {
+		t.Fatalf("off state not shown:\n%s", body)
+	}
+	if code, loc := b.noFollow(http.MethodPost, "/settings/features/discord", url.Values{"enabled": {"on"}}); code != http.StatusSeeOther || loc != "/settings/features?ok=feature_on" {
+		t.Fatalf("turn on: %d %q", code, loc)
+	}
+	if u, _ = h.Get(ctx); !users.Enabled(u, "discord") || u.Version != before.Version+2 {
+		t.Fatalf("after on: %+v", u)
+	}
+
+	code, body := b.post("/settings/features/email", url.Values{"enabled": {"on"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "Email isn&#39;t available yet.") {
+		t.Fatalf("enable email: %d\n%s", code, body)
+	}
+	if after, _ := h.Get(ctx); users.Enabled(after, "email") || after.Version != u.Version {
+		t.Fatalf("email enable changed something: %+v", after)
+	}
+
+	if code, _ := b.post("/settings/features/nope", url.Values{"enabled": {"on"}}); code != http.StatusNotFound {
+		t.Fatalf("unknown feature: %d", code)
+	}
+}
+
+func TestDiscordInstallSteps(t *testing.T) {
+	const install = `https://discord.com/oauth2/authorize?client_id=1234567890&amp;scope=bot&amp;permissions=274877975616`
+	steps := []string{"Add tobee to a server you manage", "Link your Discord account by DMing tobee the code below",
+		"Add the channels tobee should answer in"}
+
+	s := newSiteWith(t, Config{DiscordApplicationID: "1234567890"})
+	s.user("jake")
+	_, body := s.signIn("jake").get("/settings/integrations")
+	if !strings.Contains(body, `href="`+install+`"`) || !strings.Contains(body, "Add tobee to a Discord server") ||
+		strings.Contains(body, "Ask the operator") {
+		t.Fatalf("install link missing:\n%s", body)
+	}
+	for _, st := range steps {
+		if !strings.Contains(body, st) {
+			t.Fatalf("step %q missing:\n%s", st, body)
+		}
+	}
+
+	s = newSite(t)
+	s.user("jake")
+	_, body = s.signIn("jake").get("/settings/integrations")
+	if strings.Contains(body, "discord.com/oauth2") || !strings.Contains(body, "Ask the operator to add tobee to your server") {
+		t.Fatalf("without an application ID:\n%s", body)
+	}
+	for _, st := range steps {
+		if !strings.Contains(body, st) {
+			t.Fatalf("step %q missing without an application ID:\n%s", st, body)
+		}
+	}
+}
+
+func TestDiscordChannels(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	other := s.user("other")
+	ctx := context.Background()
+	theirs, _ := s.svc.AddDiscordChannel(ctx, other.ID, "999999999999999999", "theirs")
+	b := s.signIn("jake")
+
+	_, body := b.get("/settings/integrations")
+	if !strings.Contains(body, `action="/settings/integrations/discord/channels"`) || !strings.Contains(body, "No channels yet") ||
+		strings.Contains(body, "999999999999999999") {
+		t.Fatalf("empty channel list:\n%s", body)
+	}
+
+	if code, loc := b.noFollow(http.MethodPost, "/settings/integrations/discord/channels", url.Values{"channel_id": {" 123456789012345678 "}, "label": {"general"}}); code != http.StatusSeeOther || loc != "/settings/integrations?ok=channel_added" {
+		t.Fatalf("add: %d %q", code, loc)
+	}
+	_, body = b.get("/settings/integrations?ok=channel_added")
+	if !strings.Contains(body, "Channel added.") || !strings.Contains(body, ">general<") || !strings.Contains(body, ">123456789012345678<") {
+		t.Fatalf("added channel not listed:\n%s", body)
+	}
+
+	code, body := b.post("/settings/integrations/discord/channels", url.Values{"channel_id": {"not-a-channel"}, "label": {"typed"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "That doesn&#39;t look like a Discord channel ID.") ||
+		!strings.Contains(body, `value="not-a-channel"`) || !strings.Contains(body, `value="typed"`) {
+		t.Fatalf("bad id: %d\n%s", code, body)
+	}
+	code, body = b.post("/settings/integrations/discord/channels", url.Values{"channel_id": {"123456789012345678"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "That channel is already added.") {
+		t.Fatalf("duplicate: %d\n%s", code, body)
+	}
+
+	if code, _ := b.post("/settings/integrations/discord/channels/"+strconv.FormatInt(theirs.ID, 10)+"/delete", url.Values{}); code != http.StatusNotFound {
+		t.Fatalf("remove other's channel: %d", code)
+	}
+	if cs, _ := s.svc.DB.For(other.ID).DiscordChannels(ctx); len(cs) != 1 {
+		t.Fatalf("other's channel removed: %+v", cs)
+	}
+
+	mine, _ := s.svc.DB.For(me.ID).DiscordChannels(ctx)
+	if code, loc := b.noFollow(http.MethodPost, "/settings/integrations/discord/channels/"+strconv.FormatInt(mine[0].ID, 10)+"/delete", url.Values{}); code != http.StatusSeeOther || loc != "/settings/integrations?ok=channel_removed" {
+		t.Fatalf("remove: %d %q", code, loc)
+	}
+	if cs, _ := s.svc.DB.For(me.ID).DiscordChannels(ctx); len(cs) != 0 {
+		t.Fatalf("not removed: %+v", cs)
+	}
+	if _, body = b.get("/settings/integrations?ok=channel_removed"); !strings.Contains(body, "Channel removed.") {
+		t.Fatal("removed notice missing")
+	}
+}
+
+func TestIntegrationsSaysWhenDiscordIsOff(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.signIn("jake")
+	if _, body := b.get("/settings/integrations"); strings.Contains(body, "Discord is turned off") {
+		t.Fatalf("notice shown while on:\n%s", body)
+	}
+	s.svc.SetFeature(context.Background(), me.ID, "discord", false)
+	_, body := b.get("/settings/integrations")
+	if !strings.Contains(body, "Discord is turned off — turn it on in") || !strings.Contains(body, `href="/settings/features"`) {
+		t.Fatalf("off notice missing:\n%s", body)
+	}
+	if code, loc := b.noFollow(http.MethodPost, "/settings/integrations/discord/channels", url.Values{"channel_id": {"123456789012345678"}}); code != http.StatusSeeOther || loc != "/settings/integrations?ok=channel_added" {
+		t.Fatalf("add while off: %d %q", code, loc)
 	}
 }
 
@@ -401,9 +568,6 @@ func TestPagesHaveTheirTitleAndNoNameHeading(t *testing.T) {
 	}
 	if _, body := b.get("/settings"); !strings.Contains(body, "No settings here yet.") {
 		t.Fatalf("general settings empty state missing:\n%s", body)
-	}
-	if _, body := b.get("/settings/features"); !strings.Contains(body, "No features yet.") {
-		t.Fatalf("features placeholder missing:\n%s", body)
 	}
 	if _, body := b.get("/settings/user"); !strings.Contains(body, `action="/settings/user"`) ||
 		!strings.Contains(body, `action="/settings/password"`) || !strings.Contains(body, `action="/settings/delete"`) {
