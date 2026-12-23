@@ -54,10 +54,19 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 }
 
-func TestEngineDedupsAndAllowlists(t *testing.T) {
+func admitAll(context.Context, event.Event) (string, bool) { return "u-test", true }
+
+func TestEngineDedupsBeforeAdmissionAndDropsDenied(t *testing.T) {
 	s := &sink{}
-	e := New(s)
-	e.Allow("mail", []string{"Me@Example.com"})
+	var mu sync.Mutex
+	asked := 0
+	admit := func(_ context.Context, ev event.Event) (string, bool) {
+		mu.Lock()
+		asked++
+		mu.Unlock()
+		return "u-me", ev.Actor.ID == "me@example.com"
+	}
+	e := New(s, admit)
 	_ = e.Register(fixed{name: "mail", events: []event.Event{
 		{ID: "1", Actor: event.Actor{ID: "me@example.com"}, Content: "hi"},
 		{ID: "1", Actor: event.Actor{ID: "me@example.com"}, Content: "hi again"},
@@ -71,8 +80,11 @@ func TestEngineDedupsAndAllowlists(t *testing.T) {
 	cancel()
 	e.Wait()
 
-	if s.got[0].Source != "mail" || s.got[0].Content != "hi" || s.got[1].ID != "3" {
+	if s.got[0].Source != "mail" || s.got[0].Content != "hi" || s.got[0].Actor.Person != "u-me" || s.got[1].ID != "3" {
 		t.Fatalf("admitted = %+v", s.got)
+	}
+	if asked != 2 {
+		t.Fatalf("admission asked %d times, want 2 (duplicate and actorless skipped)", asked)
 	}
 }
 
@@ -98,7 +110,7 @@ func (f *flaky) Run(ctx context.Context, emit Emit) error {
 
 func TestEngineRestartsFailedSource(t *testing.T) {
 	s := &sink{}
-	e := New(s)
+	e := New(s, admitAll)
 	_ = e.Register(&flaky{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -108,7 +120,7 @@ func TestEngineRestartsFailedSource(t *testing.T) {
 
 func TestEngineRegisterWhileRunning(t *testing.T) {
 	s := &sink{}
-	e := New(s)
+	e := New(s, admitAll)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.Start(ctx)

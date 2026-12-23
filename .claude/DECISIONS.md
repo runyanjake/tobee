@@ -88,7 +88,7 @@ The next free ID is **D-064**.
 **Cost:** in-process servers can't see the turn's `ctx`, so scope rides in `_meta`.
 
 ### D-016 Ingest engine and durable task queue
-*In force; the allowlists are to be replaced by D-053.* `Source`s register and unregister at runtime and restart with backoff. Events are deduped and allowlisted per source. Tasks stay on disk until done, with at most 2 attempts.
+*In force.* `Source`s register and unregister at runtime and restart with backoff. Events are deduped, then admitted by D-053's admission check. Tasks stay on disk until done, with at most 2 attempts.
 **Why:** any number of inputs through one path, with nothing lost on restart.
 **Cost:** delivery is at least once, so a crash mid-turn can repeat a reply.
 
@@ -145,7 +145,7 @@ The next free ID is **D-064**.
 ## People, memory and grounding
 
 ### D-027 A person is a set of linked accounts
-*Replaced for linked accounts by D-051 and D-056.* A linked account's person is its user ID, so sessions, memory and parked questions key on that. An unlinked account is still its own person (`<connector>:<account>`) until admission requires a user (D-053). `IDENTITY_<NAME>` entries are only imported once as users.
+*Replaced for linked accounts by D-051 and D-056.* A linked account's person is its user ID, so sessions, memory and parked questions key on that. An unlinked account is no person at all: admission refuses it (D-053). `IDENTITY_<NAME>` entries are only imported once as users.
 **Why:** memory follows the human, not the account.
 **Cost:** a file already in the user's folder blocks the same name from an account's old folder; those are logged and merged by hand.
 
@@ -170,7 +170,7 @@ The next free ID is **D-064**.
 **Cost:** one zone per instance.
 
 ### D-032 Discord addressing rules
-*In force; `DISCORD_ALLOWED_USERS` is to be replaced by D-053 and D-058.* A message is for tobee if it is a DM, mentions it, replies to it, names it, pings a role it holds, or is in a thread it belongs to. Each rule names itself in the log. `DISCORD_CHANNEL_ID` scopes guild channels only.
+*In force.* A message is for tobee if it is a DM, mentions it, replies to it, names it, pings a role it holds, or is in a thread it belongs to. Each rule names itself in the log. `DISCORD_CHANNEL_ID` scopes guild channels only. Who may be answered is D-053's admission check, not the connector's.
 **Why:** role pings and DMs were being dropped as ambient chatter.
 **Cost:** role and thread checks need cached lookups, and every DM is a turn.
 
@@ -269,7 +269,7 @@ The next free ID is **D-064**.
 Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built).
 
 ### D-051 The user ID is the root key
-*Partly built (PWS-109): ingest resolves accounts through `user_integrations`, and a linked user's sessions and memory key on the user ID. Not yet: refusing unknown accounts (D-053) and reminders keyed by user.* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
+*Partly built (PWS-109, PWS-110): ingest resolves accounts through `user_integrations` and refuses unknown ones (D-053), and a user's sessions and memory key on the user ID. Not yet: reminders keyed by user.* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
 **Why:** each subsystem had chosen its own key, and every mismatch was a cross-user or lost-data bug.
 **Cost:** someone has to create a user before tobee will answer them.
 
@@ -279,7 +279,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** a new dependency, and backups need the database file too.
 
 ### D-053 One permission layer
-*Accepted, not built.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, no user writes to `shared/`; only the backend changes it, D-063), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
+*Admission built (PWS-110): `server/internal/authz.Admission`, called by the ingest engine before an event is queued, refuses an unknown account (`unknown_account`), a disabled user (`disabled`) and a message over the user's `turns_per_hour` in a sliding hour (`rate_limited`; reminders firing are exempt), each logged as `authz: denied` and dropped. `DISCORD_ALLOWED_USERS` and `EMAIL_ALLOWED` are gone; the email connector reads and sends only for addresses linked to an active user. Tool calls, resume and feature flags are not built.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, no user writes to `shared/`; only the backend changes it, D-063), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
 **Why:** ownership checks were missing or scattered, and a prompt is never a guard.
 **Cost:** every tool needs an ownership rule, and one without a rule is denied.
 
@@ -319,7 +319,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** budgets are estimated at 4 bytes per token, not counted. Lessons waiting for the next sweep are lost in a crash.
 
 ### D-061 Settings sync by version
-*In force.* Every settings write bumps `users.settings_version`, and only if the writer still holds the version it read (`ErrStale` otherwise). The agent caches each user's settings with their version; at the start of every turn it reads just the version, reloads the row only if it moved, and refuses a disabled user (`authz: denied`). A form submitted with an old version is refused and shows the current settings.
+*In force.* Every settings write bumps `users.settings_version`, and only if the writer still holds the version it read (`ErrStale` otherwise). The agent caches each user's settings with their version; at the start of every turn it reads just the version and reloads the row only if it moved. A disabled user is refused before that, at admission (D-053). A form submitted with an old version is refused and shows the current settings.
 **Why:** settings are edited in another process, and the agent must pick them up on the next message without a restart or a push channel; the same number stops two editors silently overwriting each other.
 **Cost:** one indexed read per turn, and a settings change applies from the next message, not mid-turn.
 

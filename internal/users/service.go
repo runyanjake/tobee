@@ -75,8 +75,13 @@ func (s *Service) SignUp(ctx context.Context, n NewUser) (store.User, error) {
 	return s.Create(ctx, n)
 }
 
+const (
+	DefaultTurnsPerHour = 60
+	MaxTurnsPerHour     = 1000
+)
+
 func (s *Service) DefaultSettings(displayName string) store.Settings {
-	return store.Settings{DisplayName: displayName, Timezone: s.defaultTimezone(), Locale: "en-US"}
+	return store.Settings{DisplayName: displayName, Timezone: s.defaultTimezone(), Locale: "en-US", TurnsPerHour: DefaultTurnsPerHour}
 }
 
 func (s *Service) Provision(id string) error {
@@ -182,6 +187,52 @@ func (s *Service) Adopt(userID, legacy string) {
 	slog.Info("users: account folder merged", "user", userID, "from", legacy, "to", target, "files", len(files))
 }
 
+type Unlinked struct {
+	Folder string
+	Files  int
+}
+
+// Folders under users/<connector>/<account>/ that no linked account maps to.
+// Their owners are refused at admission until someone links the account.
+func (s *Service) Unlinked(ctx context.Context) ([]Unlinked, error) {
+	if s.Memory == nil {
+		return nil, nil
+	}
+	links, err := s.DB.Admin().Integrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	linked := make(map[string]bool, len(links))
+	for _, in := range links {
+		linked[scope.UserScope{Connector: in.Connector, User: in.AccountID}.Dir()] = true
+	}
+	files, err := s.Memory.List("users")
+	if err != nil {
+		return nil, fmt.Errorf("users: list memory: %w", err)
+	}
+	counts := map[string]int{}
+	var order []string
+	for _, f := range files {
+		parts := strings.SplitN(f, "/", 4)
+		if len(parts) < 4 || strings.HasPrefix(parts[1], "u-") {
+			continue
+		}
+		dir := strings.Join(parts[:3], "/")
+		if linked[dir] {
+			continue
+		}
+		if counts[dir] == 0 {
+			order = append(order, dir)
+		}
+		counts[dir]++
+	}
+	out := make([]Unlinked, 0, len(order))
+	for _, dir := range order {
+		out = append(out, Unlinked{Folder: dir, Files: counts[dir]})
+	}
+	return out, nil
+}
+
 func (s *Service) defaultTimezone() string {
 	if s.DefaultTimezone != "" {
 		return s.DefaultTimezone
@@ -198,6 +249,9 @@ func validate(set store.Settings) error {
 	}
 	if !localeRe.MatchString(set.Locale) {
 		return fmt.Errorf("locale must look like en-US")
+	}
+	if set.TurnsPerHour < 1 || set.TurnsPerHour > MaxTurnsPerHour {
+		return fmt.Errorf("messages per hour must be 1-%d", MaxTurnsPerHour)
 	}
 	return nil
 }

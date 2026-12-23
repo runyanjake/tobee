@@ -50,18 +50,3 @@ func TestTurnUsesTheUsersCurrentTimezone(t *testing.T) {
 		t.Fatalf("second turn did not pick up the new zone:\n%s", sys)
 	}
 }
-
-func TestDisabledUserIsNotAnswered(t *testing.T) {
-	svc, u := usersFixture(t)
-	if err := svc.SetStatus(context.Background(), u.ID, store.StatusDisabled); err != nil {
-		t.Fatal(err)
-	}
-	h := newHarness(t)
-	h.rt.WithUsers(users.NewDirectory(svc.DB))
-	ev := chatEvent("e1", "hello", "")
-	ev.Actor.Person = u.ID
-	h.runNext(t, ev)
-	if len(h.llm.requests) != 0 || len(h.chat.sent) != 0 {
-		t.Fatalf("disabled user got a turn: %d model calls, sent %q", len(h.llm.requests), h.chat.sent)
-	}
-}

@@ -29,7 +29,8 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 |---|---|
 | `server/` | The agent and its infrastructure: code, prompts, `Dockerfile`, the compose files that start the agent, the LLM sidecar and the persistent data volume (`docker-compose.yml` dev, `docker-compose.ollama.yml` / `docker-compose.llamacpp.yml` prod), `Jenkinsfile`, `.env.example`, `.env.prod.example`. |
 | `server/cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. |
-| `server/internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, allowlists. |
+| `server/internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, then admission. |
+| `server/internal/authz/` | `Admission`: the one place an event is refused (unknown account, disabled user, rate limit), D-053. |
 | `server/internal/taskqueue/` | Durable task queue and parked tasks under `data/tasks/`. |
 | `server/internal/agent/` | `Runtime`, `Strategy`, `Loop` (the ReAct agent loop with `reply` and `plan` tools), context builder, state templates. |
 | `server/internal/mcphost/` | MCP host: sessions, catalog, trust, `MCP_SERVER_*` config, resource-subscription source. |
@@ -102,6 +103,7 @@ cd server && echo 'a long password' | go run ./cmd/tobee user create jake -passw
 cd server && go run ./cmd/tobee user link jake discord 264301820258680834
 cd server && go run ./cmd/tobee user list
 cd server && go run ./cmd/tobee user disable jake   # or enable
+cd server && go run ./cmd/tobee user unlinked       # dry run: account folders no user has linked (admission refuses them)
 
 # Settings web app (web/): http://localhost:8080. Point it at the agent's data.
 DATA_DIR=server/data WEB_ADDR=:8080 go run ./web/cmd/tobee-web
@@ -186,7 +188,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 - Anything that turns a model-supplied path into a file path confines it to its scope root first. `sandboxfs` only confines to its own root.
 - New capabilities are MCP tools, never a side channel. A built-in server uses `server/internal/mcpserver`, gets a `server/prompts/servers/<name>.md` instructions file, and is connected with `host.ConnectInProcess`. Every tool needs a real JSON-Schema `InputSchema`; set `ReadOnly` when it doesn't write (D-015).
 - Third-party tools arrive through `MCP_SERVER_<NAME>_*`, not code. Don't relax trust: untrusted servers get no scope, no prompt instructions, no verbatim/await, and no subscriptions (D-020).
-- A source that admits third-party text (like email) needs an allowlist, enforced in code.
+- Who tobee answers is decided in one place, `authz.Admission`, called by the ingest engine before queueing (D-053). Don't add a per-connector allowlist or a status check elsewhere. A source that reads third-party text (like email) still filters on the same rule (`Admission.Known`) before parsing it.
 - Whether an inbound message is for tobee is decided by the connector, and each rule names itself in the log so a dropped message can be explained (D-032). A channel restriction scopes group chatter, never DMs.
 
 ### Prompts & config

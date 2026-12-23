@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ func open(t *testing.T) *DB {
 }
 
 func settings(name string) Settings {
-	return Settings{DisplayName: name, Timezone: "UTC", Locale: "en-US"}
+	return Settings{DisplayName: name, Timezone: "UTC", Locale: "en-US", TurnsPerHour: 60}
 }
 
 func mustCreate(t *testing.T, db *DB, login string) User {
@@ -84,11 +85,12 @@ func TestUpdateSettingsBumpsVersionAndRefusesStaleWrites(t *testing.T) {
 
 	set := u.Settings
 	set.Timezone = "America/New_York"
+	set.TurnsPerHour = 5
 	got, err := h.UpdateSettings(ctx, u.Version, set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != u.Version+1 || got.Timezone != "America/New_York" || got.Status != StatusActive {
+	if got.Version != u.Version+1 || got.Timezone != "America/New_York" || got.TurnsPerHour != 5 || got.Status != StatusActive {
 		t.Fatalf("after update: %+v", got)
 	}
 	if v, _ := h.Version(ctx); v != got.Version {
@@ -131,6 +133,38 @@ func TestLinkResolveAndScopedIntegrations(t *testing.T) {
 	}
 	if err := admin.Unlink(ctx, a.ID, inB.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unlinking b's account as a: err = %v", err)
+	}
+	if all, _ := admin.Integrations(ctx); len(all) != 2 {
+		t.Fatalf("all integrations = %+v", all)
+	}
+}
+
+func TestTurnsPerHourMigrationDefaultsExistingUsers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tobee.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		migrations[0],
+		`INSERT INTO schema_migrations VALUES (1, 0)`,
+		`INSERT INTO users (id, login, display_name, timezone, created_at, updated_at) VALUES ('u-old', 'old', 'Old', 'UTC', 0, 0)`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.For("u-old").Get(context.Background())
+	if err != nil || u.TurnsPerHour != 60 {
+		t.Fatalf("after migration: %+v, %v", u, err)
 	}
 }
 

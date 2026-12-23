@@ -53,7 +53,7 @@ flowchart LR
     queue <--> data
 ```
 
-- Every input becomes an event. The ingest engine dedups events, checks sender allowlists, and queues them. One worker runs one task at a time.
+- Every input becomes an event. The ingest engine dedups events, admits only active users with a linked account who are inside their hourly message limit, and queues them. One worker runs one task at a time.
 - The agent reaches every capability through the MCP host. The reply to the sender is sent by code; messages anywhere else are tool calls.
 - Dev points at LM Studio on the host instead of the bundled Ollama container.
 - Prod can use the host's shared llama.cpp server instead of Ollama: see [Choosing the LLM backend](#choosing-the-llm-backend).
@@ -107,10 +107,8 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `server/.env.example` has 
 | `SESSION_IDLE_TIMEOUT` | no | `10m` | Inactivity before a conversation is saved to memory and a new one starts. |
 | `DISCORD_TOKEN` | one connector | — | Enables the Discord connector. |
 | `DISCORD_CHANNEL_ID` | no | *(all)* | Only handle this guild channel and its threads. DMs are never scoped out. |
-| `DISCORD_ALLOWED_USERS` | no | *(all)* | Comma-separated user IDs to accept. |
 | `EMAIL_IMAP_ADDR` | one connector | — | Enables the email connector (`host:993` for TLS). |
 | `EMAIL_SMTP_ADDR`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM` | with email | — | Mailbox credentials and sender address. |
-| `EMAIL_ALLOWED` | with email | — | Comma-separated addresses tobee reads from and may send to. |
 | `EMAIL_MAILBOX` / `EMAIL_POLL_INTERVAL` | no | `INBOX` / `1m` | Folder and poll rate. |
 | `MCP_SERVER_<NAME>_COMMAND` or `_URL` | no | — | External MCP server over stdio or HTTP. Companions: `_BEARER_TOKEN`, `_ENV_<VAR>`, `_TRUSTED`, `_TIMEOUT`, `_SUBSCRIBE`, `_REPLY_TO`. |
 | `WORKSPACE_AREA_<NAME>` | no | — | Host directory exposed as workspace area `<name>`. `_DESC` for a description, `_READONLY=true` to block writes. |
@@ -169,13 +167,14 @@ Jenkins (`server/Jenkinsfile`, set as the agent job's Script Path) runs the same
 
 ### Users and the settings web app
 
-Users, their linked Discord/email accounts and their settings (display name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
+Users, their linked Discord/email accounts and their settings (display name, time zone, locale, messages per hour, status, feature flags) live in `data/tobee.db`. tobee answers only an account linked to an active user: a message from any other Discord account or email address is dropped (`authz: denied reason=unknown_account`), and a user's messages over their hourly limit are dropped too (`reason=rate_limited`; reminders are exempt). Every user is independent: people sign up in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
 
 ```bash
 # Backend user management, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
 docker exec tobee-tobee-1 ./tobee user list
 docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # until users can link their own (PWS-111)
 docker exec tobee-tobee-1 ./tobee user disable jake                           # or enable, passwd, delete
+docker exec tobee-tobee-1 ./tobee user unlinked     # dry run: memory folders of accounts no user has linked; link these before upgrading
 
 # Web app: dev (with the agent) and prod (its own compose project)
 (cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080

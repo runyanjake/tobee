@@ -38,6 +38,15 @@ func TestUserCommandManagesUsersFromTheBackend(t *testing.T) {
 	if out := run("", "list"); !strings.Contains(out, "jake") || !strings.Contains(out, "disabled") {
 		t.Fatalf("list:\n%s", out)
 	}
+	if out := run("", "unlinked"); !strings.Contains(out, "every account folder is linked") {
+		t.Fatalf("unlinked with nothing to report:\n%s", out)
+	}
+	if err := mem.Write("users/discord/999/INDEX.md", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("", "unlinked"); !strings.Contains(out, "users/discord/999") {
+		t.Fatalf("unlinked folder not reported:\n%s", out)
+	}
 	run("", "enable", "jake")
 	if _, err := svc.Authenticate(ctx, "jake", "correct horse"); err != nil {
 		t.Fatal("password not set")

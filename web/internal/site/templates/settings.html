@@ -14,6 +14,8 @@
     <option value="Asia/Tokyo"><option value="Australia/Sydney">
   </datalist>
   <label>Locale <input name="locale" value="{{$u.Locale}}" required></label>
+  <label>Messages per hour <input type="number" name="turns_per_hour" value="{{$u.TurnsPerHour}}" min="1" max="1000" required></label>
+  <p class="hint">tobee stops answering for the rest of the hour once you reach this many messages.</p>
   <p class="hint">tobee picks up changes from your next message.</p>
   <button type="submit">Save settings</button>
 </form>
