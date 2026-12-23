@@ -38,8 +38,6 @@ func TestLoadServers(t *testing.T) {
 	}
 }
 
-// Notifications become tasks with every tool available, so only a
-// trusted server may start one.
 func TestLoadServersRejectsUntrustedSubscription(t *testing.T) {
 	cfgs, err := LoadServers([]string{
 		"MCP_SERVER_FEED_URL=https://example.com/mcp",

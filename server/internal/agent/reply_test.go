@@ -59,7 +59,6 @@ func TestRenderReplyVerbatim(t *testing.T) {
 	}
 }
 
-// The verbatim block survives even when the model ignores the prompt (D-014).
 func TestRenderReplyVerbatimSurvivesModelRewording(t *testing.T) {
 	const body = "Discord is connected and saw 1 inbound message in the window."
 	got := renderReply(
@@ -72,7 +71,6 @@ func TestRenderReplyVerbatimSurvivesModelRewording(t *testing.T) {
 	}
 }
 
-// When the synthesiser dies, the loop falls back to what the tools already rendered.
 func TestRenderReplyVerbatimOnlyIsDeliverable(t *testing.T) {
 	const body = "Discord is connected and saw 2 inbound messages in the window."
 	got := renderReply(replyArgs{}, []VerbatimBlock{{Tool: "status.summary", Body: body}}, nil, nil)
@@ -88,8 +86,8 @@ func TestAddVerbatim(t *testing.T) {
 	var turn Turn
 
 	turn.AddVerbatim("status_summary", "  all quiet  ")
-	turn.AddVerbatim("status_summary", "all quiet") // duplicate
-	turn.AddVerbatim("status_report", "")           // blank
+	turn.AddVerbatim("status_summary", "all quiet")
+	turn.AddVerbatim("status_report", "")
 	turn.AddVerbatim("status_report", "details")
 
 	if len(turn.Verbatim) != 2 {
@@ -100,7 +98,6 @@ func TestAddVerbatim(t *testing.T) {
 	}
 }
 
-// The turn directive must load and render from disk, or boot fails later.
 func TestTurnTemplateRenders(t *testing.T) {
 	states, err := LoadStateTemplates(filepath.Join("..", "..", "prompts", "state"))
 	if err != nil {
@@ -115,9 +112,6 @@ func TestTurnTemplateRenders(t *testing.T) {
 	}
 }
 
-// A turn that went wrong says so in code, whatever the model claims. The
-// failure this covers: 12 steps spent repeating one read, then a confident
-// "I couldn't find any reminders" (D-033).
 func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 	got := renderReply(
 		replyArgs{Spoken: "I couldn't find any reminders for you to clear today."},
@@ -127,7 +121,7 @@ func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 			{Kind: "budget", Detail: "I ran out of steps after 12 tries, so this may be unfinished"},
 		},
 	)
-	// Every line speaks as tobee about what it tried (D-035).
+
 	for _, want := range []string{
 		"I couldn't find any reminders",
 		"⚠️ I didn't finish this cleanly:",
@@ -140,8 +134,6 @@ func TestRenderReplyAppendsWhatWentWrong(t *testing.T) {
 	}
 }
 
-// A tool error on a read produces no action line (D-029 covers writes), so
-// without this the user hears nothing about it.
 func TestRenderReplyReportsReadFailures(t *testing.T) {
 	got := renderReply(replyArgs{Spoken: "Here's what I have."}, nil, nil,
 		[]Problem{{Kind: "tool_error", Tool: "memory_grep", Detail: `I tried memory_grep and it failed: scope "user" needs a user`}})
@@ -165,8 +157,6 @@ func TestAddProblemKeepsOneEntryPerToolAndKind(t *testing.T) {
 	}
 }
 
-// A retry that worked is session history, not something to warn the user
-// about; the same problem recurring is (D-033).
 func TestRecoveredProblemsAreNotShown(t *testing.T) {
 	var turn Turn
 	turn.AddRecovered("unreadable", "", "retried")
@@ -183,11 +173,6 @@ func TestRecoveredProblemsAreNotShown(t *testing.T) {
 	}
 }
 
-// Asked for its status, the model answered by quoting a sentence out of the
-// status_summary result it had just read — and code appends that result to the
-// reply anyway, so the user got the same line twice, the second time inside a
-// longer block. The harness note telling it not to repeat the output was in
-// context and ignored (D-044).
 func TestRenderReplyDropsSpokenAlreadyInVerbatim(t *testing.T) {
 	const body = "I've handled 7 messages on Discord. I've made 9 tool calls since starting up. I'm holding 2 reminders for you."
 
@@ -212,14 +197,12 @@ func TestRenderReplyDropsSpokenAlreadyInVerbatim(t *testing.T) {
 	}
 }
 
-// Dropping a line the user needed is worse than repeating one, so the test is
-// containment after normalising case and spacing — nothing fuzzier.
 func TestSubsumedByVerbatimStaysNarrow(t *testing.T) {
 	const body = "Discord is connected and saw 1 inbound message in the window."
 	verbatim := []VerbatimBlock{{Tool: "status_summary", Body: body}}
 
 	for _, spoken := range []string{
-		"Discord checked and found 1 inbound message in the last hour.", // reworded, not quoted
+		"Discord checked and found 1 inbound message in the last hour.",
 		"Discord is connected, and there's one more thing worth saying.",
 		"",
 	} {
@@ -230,15 +213,12 @@ func TestSubsumedByVerbatimStaysNarrow(t *testing.T) {
 	if !subsumedByVerbatim("Discord is connected", verbatim) {
 		t.Fatal("a quoted fragment was not recognised")
 	}
-	// Nothing to be subsumed by.
+
 	if subsumedByVerbatim("Anything at all", nil) {
 		t.Fatal("spoken was dropped with no verbatim block present")
 	}
 }
 
-// "What is in my shopping list?" came back with the list in spoken and the same
-// list again as an artifact, so the user read it twice. One schema holds the
-// same content in two fields and rendering both renders the duplicate (D-046).
 func TestRenderReplyDropsAnArtifactAlreadySpoken(t *testing.T) {
 	const list = "- Milk\n- Bread\n- Eggs\n- Apples"
 	got := renderReply(
@@ -268,8 +248,6 @@ func TestRenderReplyKeepsArtifactsThatAddSomething(t *testing.T) {
 	}
 }
 
-// An artifact that restates verbatim tool output goes too: the tool's own text
-// is already appended by code.
 func TestRenderReplyDropsAnArtifactAlreadyInVerbatim(t *testing.T) {
 	const body = "j-512112f8  Sat 10 Oct 3:30pm  -  Text Darren"
 	got := renderReply(

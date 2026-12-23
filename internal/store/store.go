@@ -1,7 +1,3 @@
-// Package store is tobee's SQLite database: users, their linked connector
-// accounts, and web logins (D-052). Per-user rows are reached only through a
-// handle bound to one user (For), which adds the user filter itself; work that
-// spans users goes through Admin, which tools never receive.
 package store
 
 import (
@@ -14,25 +10,21 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go: the Alpine image needs no cgo
+	_ "modernc.org/sqlite"
 )
 
 var (
-	// ErrNotFound: no row for that key.
 	ErrNotFound = errors.New("not found")
-	// ErrConflict: a unique value (a login, a linked account) is taken.
+
 	ErrConflict = errors.New("already in use")
-	// ErrStale: the settings changed since the caller read them.
+
 	ErrStale = errors.New("settings changed since they were read")
 )
 
-// DB is the open database. It is safe for concurrent use.
 type DB struct {
 	sql *sql.DB
 }
 
-// Open opens (creating if needed) the database at path and applies every
-// pending migration, each in its own transaction (D-059).
 func Open(path string) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("store: mkdir: %w", err)
@@ -53,23 +45,18 @@ func Open(path string) (*DB, error) {
 
 func (d *DB) Close() error { return d.sql.Close() }
 
-// Ping reports whether the database is open and its schema readable.
 func (d *DB) Ping(ctx context.Context) error {
 	var v int
 	return d.sql.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
 }
 
-// Admin is the operator handle: user CRUD, account linking, logins.
 func (d *DB) Admin() *Admin { return &Admin{db: d.sql} }
 
-// For returns the handle for one user's own rows.
 func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} }
 
-// migrations are append-only: an applied one is never edited (D-059).
-// users.role is no longer read or written (D-063); it stays until a later
-// release drops it, so a service still on an older build keeps working.
+// Append-only: never edit an applied migration. users.role is unused but kept
+// until a later release, so an older build of either service keeps working.
 var migrations = []string{
-	// 1: users, linked accounts, web logins.
 	`CREATE TABLE users (
 		id               TEXT PRIMARY KEY,
 		login            TEXT NOT NULL UNIQUE,
@@ -101,10 +88,9 @@ var migrations = []string{
 	);`,
 }
 
-// migrateWithRetry retries a migration that found the file busy. Opening a
-// connection switches a new file to WAL, and SQLite answers a second process
-// doing the same at that moment with SQLITE_BUSY without calling the busy
-// handler, so busy_timeout alone doesn't cover two services booting at once.
+// SQLite returns SQLITE_BUSY without calling the busy handler when two processes
+// switch a new file to WAL at once, so busy_timeout alone doesn't cover both
+// services booting together.
 func (d *DB) migrateWithRetry(ctx context.Context) error {
 	deadline := time.Now().Add(15 * time.Second)
 	wait := 10 * time.Millisecond
@@ -122,12 +108,9 @@ func isBusy(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "SQLITE_BUSY")
 }
 
-// migrate applies pending migrations. The agent and the web app open the
-// same file and may boot together, so everything runs in one BEGIN IMMEDIATE
-// transaction on one connection: it takes the write lock before reading the
-// schema version, so a second process waits for it (busy_timeout) and then
-// finds the work done. A deferred transaction would read first and fail with
-// SQLITE_BUSY on upgrading to a write, which SQLite never retries.
+// BEGIN IMMEDIATE takes the write lock before the schema version is read. A
+// deferred transaction would fail upgrading from read to write, which SQLite never
+// retries.
 func (d *DB) migrate(ctx context.Context) error {
 	conn, err := d.sql.Conn(ctx)
 	if err != nil {
@@ -166,10 +149,6 @@ func applyPending(ctx context.Context, conn *sql.Conn) error {
 		}
 	}
 	return nil
-}
-
-func (d *DB) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return runTx(ctx, d.sql, fn)
 }
 
 func runTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

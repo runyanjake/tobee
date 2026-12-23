@@ -9,16 +9,6 @@ import (
 	"testing"
 )
 
-// Search runs a binary we don't ship, so its behaviour is part of the
-// deployment. Prod is GNU grep inside the Alpine image on an Ubuntu host; dev
-// is whatever macOS has (BSD grep, or ugrep/GNU from Homebrew). This runs the
-// same battery against every grep it can find, so a variant that differs where
-// we depend on it fails here instead of in a turn (D-043).
-//
-// Point it at a specific set with TOBEE_GREP_BINS, which is how to check the
-// deployment target:
-//
-//	TOBEE_GREP_BINS=/usr/bin/grep go test ./internal/sandboxfs/ -run Conformance -v
 func grepCandidates(t *testing.T) []string {
 	t.Helper()
 	if env := os.Getenv("TOBEE_GREP_BINS"); env != "" {
@@ -30,8 +20,7 @@ func grepCandidates(t *testing.T) []string {
 		}
 		return out
 	}
-	// Whatever this machine has. /bin/grep is BusyBox on Alpine, which is
-	// exactly the variant we want to see fail loudly.
+
 	seen := map[string]bool{}
 	var out []string
 	for _, b := range []string{"grep", "/usr/bin/grep", "/bin/grep", "ggrep"} {
@@ -63,10 +52,6 @@ func TestGrepConformance(t *testing.T) {
 			first, _, _ := strings.Cut(strings.TrimSpace(string(version)), "\n")
 			t.Logf("%s: %s", bin, first)
 
-			// The boot check itself: both output modes, context lines, loose
-			// patterns, zero-count rows dropped, and exit 1 not an error.
-			// Explicit about TOBEE_GREP_BINS so a required binary can't be
-			// quietly skipped when someone asked for it by name.
 			if err := grepSelfTest(); err != nil {
 				if os.Getenv("TOBEE_GREP_BINS") == "" {
 					t.Skipf("%s is not a usable grep (BusyBox lacks -I): %v", bin, err)
@@ -79,9 +64,6 @@ func TestGrepConformance(t *testing.T) {
 	}
 }
 
-// assertGrepConfines is the security-relevant difference between variants: we
-// pass -r, never -R, so a symlink found while walking is not followed. A grep
-// that treats them alike would read outside the sandbox.
 func assertGrepConfines(t *testing.T) {
 	t.Helper()
 	base := t.TempDir()
@@ -98,7 +80,7 @@ func assertGrepConfines(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "inside.md"), []byte("CANARY in bounds\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Both shapes: a link to the directory, and a link to the file itself.
+
 	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
@@ -125,8 +107,6 @@ func assertGrepConfines(t *testing.T) {
 	}
 }
 
-// assertGrepPaths pins the row shape the renderers rely on: scope-relative,
-// no "./" (BSD and GNU print it, ugrep does not), and a real line number.
 func assertGrepPaths(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()

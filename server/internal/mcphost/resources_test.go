@@ -31,8 +31,6 @@ func TestPinnedInServerThenURIOrder(t *testing.T) {
 	}
 }
 
-// Pinned text lands in the system prompt; an untrusted server must not
-// be able to put it there (D-020).
 func TestUntrustedServerCannotPin(t *testing.T) {
 	h := New()
 	defer h.Close()
@@ -47,7 +45,7 @@ func TestUntrustedServerCannotPin(t *testing.T) {
 	if got, _ := h.Pinned(context.Background()); len(got) != 0 {
 		t.Fatalf("untrusted pinned resources included: %+v", got)
 	}
-	// Its resources are still readable on request, like any tool result.
+
 	if got, err := h.ReadResource(context.Background(), "ext://inject.md"); err != nil || got != "pinned ext://inject.md" {
 		t.Fatalf("ReadResource = %q, %v", got, err)
 	}
@@ -71,9 +69,6 @@ func TestReadRoutesByTemplatePrefix(t *testing.T) {
 	}
 }
 
-// Priority orders the system prompt so per-turn text lands after text that
-// never changes, keeping the stable prefix cacheable (D-010, D-036). Without
-// this, the memory server's blocks sorted ahead of the system prompt by name.
 func TestPinnedHighestPriorityFirst(t *testing.T) {
 	h := New()
 	defer h.Close()

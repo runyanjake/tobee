@@ -44,8 +44,6 @@ func pinnedBlock(t *testing.T, h *mcphost.Host, ctx context.Context) string {
 	return ""
 }
 
-// What is waiting is context, not something to spend a call discovering. It is
-// derived from the job store, so there is no second copy to keep in step (D-041).
 func TestPendingRemindersArePinned(t *testing.T) {
 	h, _, ctx := setup(t)
 
@@ -66,7 +64,6 @@ func TestPendingRemindersArePinned(t *testing.T) {
 		}
 	}
 
-	// Firing or cancelling removes it with no bookkeeping: the block is derived.
 	id := strings.Fields(strings.TrimPrefix(res.Text, "scheduled "))[0]
 	if _, err := h.Call(ctx, "reminders_cancel", json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
 		t.Fatal(err)
@@ -76,8 +73,6 @@ func TestPendingRemindersArePinned(t *testing.T) {
 	}
 }
 
-// One person's reminders must not reach another's prompt, and a turn with no
-// user pins nothing.
 func TestPendingRemindersAreScopedToTheUser(t *testing.T) {
 	h, _, ctx := setup(t)
 	if _, err := h.Call(ctx, "reminders_create", json.RawMessage(`{"prompt":"mine","at":"in 1h"}`)); err != nil {
@@ -95,7 +90,6 @@ func TestPendingRemindersAreScopedToTheUser(t *testing.T) {
 	}
 }
 
-// The confirmation reports the id and the fire time; the block carries the note.
 func TestCreateConfirmationNamesTheFireTime(t *testing.T) {
 	h, _, ctx := setup(t)
 	res, err := h.Call(ctx, "reminders_create", json.RawMessage(`{"prompt":"leave now","at":"in 30m"}`))
@@ -107,22 +101,15 @@ func TestCreateConfirmationNamesTheFireTime(t *testing.T) {
 	}
 }
 
-// when renders a fire time the way the tools render it, so an assertion never
-// depends on the machine's zone. CI runs in a container with no TZ, where
-// time.Local is UTC and a hardcoded "1:00pm PDT" is "8:00pm UTC" (D-031).
 func when(t *testing.T, ts time.Time) string {
 	t.Helper()
 	return scheduler.FormatWhen(ts)
 }
 
-// soon is a fire time a couple of days out, computed rather than written down:
-// a literal date in the near future turns the test into a time bomb that fails
-// once that date passes, because a one-shot in the past is refused.
 func soon(offset time.Duration) time.Time {
 	return time.Now().Add(48*time.Hour + offset).Round(time.Minute)
 }
 
-// createdID pulls the job id out of "scheduled j-xxxx (fires ...)".
 func createdID(t *testing.T, text string) string {
 	t.Helper()
 	fields := strings.Fields(strings.TrimPrefix(text, "scheduled "))
@@ -132,10 +119,6 @@ func createdID(t *testing.T, text string) string {
 	return fields[0]
 }
 
-// Asked to move a reminder, the model answered with a second reminders_create
-// and left both to fire — and the new one's prompt was the user's instruction
-// ("Change the reminder to 1pm instead of 3:30pm"), so the task text was lost
-// (D-045).
 func TestUpdateMovesAReminderInPlace(t *testing.T) {
 	h, _, ctx := setup(t)
 	first, moved := soon(0), soon(-150*time.Minute)
@@ -156,7 +139,6 @@ func TestUpdateMovesAReminderInPlace(t *testing.T) {
 		t.Fatalf("update result = %q, want it to name %s firing %s", res.Text, id, when(t, moved))
 	}
 
-	// One reminder, same id, new time, and the task text survived the move.
 	list, err := h.Call(ctx, "reminders_list", json.RawMessage(`{}`))
 	if err != nil || list.IsError {
 		t.Fatalf("list = %+v, %v", list, err)
@@ -182,7 +164,6 @@ func TestUpdateKeepsFieldsItWasNotGiven(t *testing.T) {
 		`{"prompt":"Water the plants","at":"`+at.Format(time.RFC3339)+`","name":"plants"}`))
 	id := createdID(t, res.Text)
 
-	// Reword only: the fire time must survive.
 	if res, err := h.Call(ctx, "reminders_update", json.RawMessage(
 		`{"id":"`+id+`","prompt":"Water the plants and feed the cat"}`)); err != nil || res.IsError {
 		t.Fatalf("update = %+v, %v", res, err)
@@ -213,15 +194,13 @@ func TestUpdateRejectsBadInput(t *testing.T) {
 			t.Fatalf("%s was accepted: %q", name, res.Text)
 		}
 	}
-	// The original is untouched by every one of those refusals.
+
 	list, _ := h.Call(ctx, "reminders_list", json.RawMessage(`{}`))
 	if !strings.Contains(list.Text, when(t, at)) || !strings.Contains(list.Text, "Water the plants") {
 		t.Fatalf("a refused update disturbed the reminder:\n%s", list.Text)
 	}
 }
 
-// A second create for the same thing is refused in code, naming the id, so an
-// edit expressed as a create can't silently fork (D-036, D-045).
 func TestCreateRefusesADuplicateOfAPendingReminder(t *testing.T) {
 	h, _, ctx := setup(t)
 	first, second := soon(0), soon(-150*time.Minute)
@@ -229,7 +208,6 @@ func TestCreateRefusesADuplicateOfAPendingReminder(t *testing.T) {
 		`{"prompt":"Text Darren about if he can meet for basketball","at":"`+first.Format(time.RFC3339)+`"}`))
 	id := createdID(t, res.Text)
 
-	// Same words, different punctuation and case, different time.
 	dup, err := h.Call(ctx, "reminders_create", json.RawMessage(
 		`{"prompt":"text darren about if he can meet for basketball!","at":"`+second.Format(time.RFC3339)+`"}`))
 	if err == nil && !dup.IsError {
@@ -245,8 +223,6 @@ func TestCreateRefusesADuplicateOfAPendingReminder(t *testing.T) {
 		}
 	}
 
-	// A genuinely different reminder still goes through: the refusal is per
-	// argument set, not a block on the tool.
 	if res, err := h.Call(ctx, "reminders_create", json.RawMessage(
 		`{"prompt":"Book the badminton court for Thursday","at":"`+second.Format(time.RFC3339)+`"}`)); err != nil || res.IsError {
 		t.Fatalf("an unrelated reminder was refused: %+v, %v", res, err)
@@ -257,8 +233,7 @@ func TestNormalizePromptAndDuplicateFloor(t *testing.T) {
 	if got := normalizePrompt("  Text Darren -- about BASKETBALL!! "); got != "text darren about basketball" {
 		t.Fatalf("normalizePrompt = %q", got)
 	}
-	// Short prompts are exempt from the containment test, so two unrelated
-	// terse reminders don't collide.
+
 	pending := []scheduler.Job{{ID: "j-1", Prompt: "call mom"}}
 	if _, ok := duplicatePending(pending, "call dad"); ok {
 		t.Fatal("short unrelated prompts were treated as duplicates")

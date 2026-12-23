@@ -8,13 +8,12 @@ import (
 	"regexp"
 	"strings"
 
-	_ "github.com/emersion/go-message/charset" // decode non-UTF-8 charsets
+	_ "github.com/emersion/go-message/charset"
 	"github.com/emersion/go-message/mail"
 )
 
 const maxBodyBytes = 16 * 1024
 
-// plainText errors on HTML-only mail: tobee does not render HTML.
 func plainText(raw []byte) (string, error) {
 	r, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil && r == nil {
@@ -44,10 +43,8 @@ func plainText(raw []byte) (string, error) {
 	}
 }
 
-// wroteRe matches a quote attribution: "On Mon, 1 Jan 2026 at 10:00, Name <a@b.c> wrote:".
 var wroteRe = regexp.MustCompile(`(?i)^on .+ wrote:\s*$`)
 
-// stripQuoted drops quoted history: it is the question tobee already has.
 func stripQuoted(body string) string {
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	var out []string

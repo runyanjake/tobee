@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// smtpSend returns the Message-ID without angle brackets, as IMAP envelopes report it.
 func (m *Mailbox) smtpSend(to, subject, body, inReplyTo string) (string, error) {
 	host, port, err := net.SplitHostPort(m.cfg.SMTPAddr)
 	if err != nil {
@@ -23,8 +22,6 @@ func (m *Mailbox) smtpSend(to, subject, body, inReplyTo string) (string, error) 
 	auth := smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, host)
 
 	if port != "465" {
-		// smtp.SendMail upgrades with STARTTLS when the server offers it
-		// and refuses PLAIN auth over an unencrypted connection.
 		if err := smtp.SendMail(m.cfg.SMTPAddr, auth, m.cfg.From, []string{to}, msg); err != nil {
 			return "", fmt.Errorf("email: smtp send: %w", err)
 		}

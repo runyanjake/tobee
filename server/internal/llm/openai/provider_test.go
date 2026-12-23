@@ -78,7 +78,6 @@ func TestDecideUsesStructuredOutput(t *testing.T) {
 		}
 	}
 
-	// The menu is the last message and is not part of the caller's slice.
 	msgs := req["messages"].([]any)
 	last := msgs[len(msgs)-1].(map[string]any)["content"].(string)
 	for _, want := range []string{"<tools>", "memory_read: Read a memory file.", "path (string, required): File path.", `scope ("user" | "shared")`} {
@@ -117,7 +116,6 @@ func TestDecideAcceptsNativeToolCall(t *testing.T) {
 	}
 }
 
-// Grammar converters emit properties in schema order; "tool" must come first.
 func TestSchemaOrdersToolBeforeArguments(t *testing.T) {
 	schema, err := decisionSchema(tools)
 	if err != nil {
@@ -141,8 +139,6 @@ func TestSingleToolSchemaHasNoAnyOf(t *testing.T) {
 	}
 }
 
-// The menu groups tools by category, finishing tools first, so a chat reply
-// isn't buried under side-effect tools.
 func TestMenuGroupsByCategory(t *testing.T) {
 	menu := renderMenu([]llm.ToolSpec{
 		{Name: "discord_send_message", Category: llm.CategoryExternal},

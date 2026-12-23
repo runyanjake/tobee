@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// Plan is the checklist the model keeps for multi-step work via the plan
-// tool. It exists only for the turn and only drives the progress message.
 type Plan struct {
 	Goal  string     `json:"goal"`
 	Items []PlanItem `json:"steps"`
@@ -15,7 +13,7 @@ type Plan struct {
 
 type PlanItem struct {
 	Title  string `json:"title"`
-	Status string `json:"status"` // pending | active | done | skipped
+	Status string `json:"status"`
 }
 
 var planSchema = json.RawMessage(`{
@@ -38,8 +36,6 @@ var planSchema = json.RawMessage(`{
   }
 }`)
 
-// minShownItems keeps one-step "plans" out of the chat: they add a message
-// and say nothing the reply won't.
 const minShownItems = 2
 
 func (p *Plan) Render() string {

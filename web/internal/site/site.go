@@ -1,7 +1,3 @@
-// Package site is the settings web app: sign up, sign in, and manage your own
-// account. Every user is a silo (D-063): a page only ever acts on the
-// signed-in user, so no URL names one. It is a thin HTTP layer; the rules
-// live in internal/users.
 package site
 
 import (
@@ -33,27 +29,22 @@ const (
 	sessionTTL = 7 * 24 * time.Hour
 )
 
-// Config is the web app's setup.
 type Config struct {
 	Users *users.Service
-	// SecureCookie marks the login cookie Secure; set it when served over HTTPS.
+
 	SecureCookie bool
-	// SignupDisabled closes the sign-up page; new users are then created
-	// from the backend only.
+
 	SignupDisabled bool
-	// SignupCode, when set, must be entered to sign up: a shared invite code
-	// that keeps a public sign-up page from being open to anyone.
+
 	SignupCode string
 }
 
-// Server serves the web app.
 type Server struct {
 	cfg   Config
 	pages map[string]*template.Template
 	mux   *http.ServeMux
 }
 
-// New parses the templates and builds the routes.
 func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, mux: http.NewServeMux()}
 	for _, page := range []string{"login", "signup", "settings"} {
@@ -71,7 +62,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /logout", s.authed(s.logout))
 	s.mux.HandleFunc("GET /signup", s.signupPage)
 	s.mux.HandleFunc("POST /signup", s.signup)
-	// Every page acts on the signed-in user only, so no URL names a user (D-063).
+
 	s.mux.HandleFunc("GET /{$}", s.authed(s.home))
 	s.mux.HandleFunc("GET /settings", s.authed(s.showSettings))
 	s.mux.HandleFunc("POST /settings", s.authed(s.updateSettings))
@@ -89,7 +80,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// Serve runs the web app on addr until ctx ends.
 func (s *Server) Serve(ctx context.Context, addr string) error {
 	srv := &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -105,7 +95,6 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 	return nil
 }
 
-// healthz answers once the database is readable: what deploys check.
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Users.DB.Ping(r.Context()); err != nil {
 		slog.Error("web: health check failed", "err", err)
@@ -115,17 +104,15 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ok\n"))
 }
 
-// --- auth --------------------------------------------------------------------
-
 type request struct {
 	me   store.User
 	csrf string
-	tok  string // token hash
+	tok  string
 }
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, rq request)
 
-// authed resolves the signed-in user and checks CSRF on every POST.
+// Every POST must carry the session's CSRF token.
 func (s *Server) authed(h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
@@ -172,7 +159,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.startSession(w, r, u.ID, "/")
 }
 
-// startSession signs the browser in as userID and redirects to next.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, next string) {
 	token, csrf := randomToken(), randomToken()
 	sess := store.WebSession{UserID: userID, CSRF: csrf, Expires: time.Now().Add(sessionTTL)}
@@ -233,8 +219,6 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, rq request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// --- pages -------------------------------------------------------------------
-
 func (s *Server) home(w http.ResponseWriter, r *http.Request, rq request) {
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
@@ -243,16 +227,14 @@ func (s *Server) showSettings(w http.ResponseWriter, r *http.Request, rq request
 	s.settingsPage(w, r, rq, http.StatusOK, "", nil)
 }
 
-// notices are the only success messages a redirect can ask for, so nothing
-// from the query string is echoed into the page.
+// Only these fixed messages can be shown after a redirect, so nothing from the
+// query string is echoed into the page.
 var notices = map[string]string{
 	"welcome":  "Welcome to tobee. Your account is ready.",
 	"saved":    "Settings saved. tobee uses them from your next message.",
 	"unlinked": "Account unlinked.",
 }
 
-// settingsPage shows the signed-in user's own settings. form, when set, is a
-// rejected edit to show again.
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form *store.Settings) {
 	h := s.cfg.Users.DB.For(rq.me.ID)
 	u, err := h.Get(r.Context())
@@ -306,7 +288,7 @@ func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, rq request)
 		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
 		return
 	}
-	// A new password signs out every browser, this one included.
+
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -333,8 +315,6 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, rq reques
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// --- helpers -----------------------------------------------------------------
-
 func (s *Server) render(w http.ResponseWriter, code int, page string, data map[string]any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
@@ -348,8 +328,6 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	http.Error(w, "Something went wrong on our side.", http.StatusInternalServerError)
 }
 
-// userError is the sentence a form shows for a rejected change. Validation
-// errors from users.Service are already written for people.
 func userError(err error) string {
 	switch {
 	case errors.Is(err, store.ErrConflict):

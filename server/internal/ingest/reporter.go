@@ -16,7 +16,6 @@ type engineReporter struct{ e *Engine }
 
 func (r engineReporter) Name() string { return "ingest" }
 
-// Render ignores `since`: the engine keeps no per-event history.
 func (r engineReporter) Render(_ context.Context, _ time.Time) (string, string) {
 	r.e.mu.Lock()
 	runs := make([]*running, 0, len(r.e.sources))
@@ -49,20 +48,11 @@ func (r engineReporter) Render(_ context.Context, _ time.Time) (string, string) 
 	}
 	full.WriteString("Done: —\nWaiting: —\n")
 
-	// Sources being up is the normal case and says nothing a person needs;
-	// one being down is worth saying (D-035).
 	summary := ""
 	if down > 0 {
 		summary = fmt.Sprintf("%d of my %d inputs %s down", down, len(runs), isAre(down))
 	}
 	return full.String(), summary
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
 }
 
 func isAre(n int) string {

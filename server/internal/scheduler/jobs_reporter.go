@@ -53,11 +53,6 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 	} else {
 		full.WriteString("Waiting:\n")
 		for _, j := range jobs {
-			// The report is the only place pending reminders are listed, so a
-			// row has to say what the reminder is for. Falling back to the id
-			// left "j-3ba7ff26 — once at 4:39pm" as the whole description
-			// whenever the model skipped the optional name, which is most of
-			// the time (D-044).
 			label := j.Name
 			if label == "" {
 				label = jobSummaryLabel(j.Prompt)
@@ -77,11 +72,6 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 		}
 	}
 
-	// Activity only. What is merely waiting is inventory: it belongs in the
-	// report's "Waiting" section above, not in a summary a person reads as an
-	// answer. Saying "I'm holding 2 reminders for you" here also made
-	// status_summary read like the reminder-listing tool, and the model
-	// started choosing it over reminders_list (D-035, D-044).
 	summary := ""
 	if len(done) > 0 {
 		summary = fmt.Sprintf("%d reminder%s of yours went off", len(done), schedPlural(len(done)))
@@ -89,10 +79,8 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 	return full.String(), summary
 }
 
-// maxJobLabel keeps one reminder's text from dominating the report.
 const maxJobLabel = 72
 
-// jobSummaryLabel reduces a reminder's prompt to one readable line.
 func jobSummaryLabel(prompt string) string {
 	s := strings.Join(strings.Fields(prompt), " ")
 	if len(s) <= maxJobLabel {

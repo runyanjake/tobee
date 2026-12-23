@@ -19,11 +19,9 @@ func testFS(t *testing.T, files map[string]string) *FS {
 	return fs
 }
 
-// resolve is the security boundary (D-002): nothing may address outside Root.
 func TestResolveRejectsEscapes(t *testing.T) {
 	fs := testFS(t, map[string]string{"ok.md": "fine"})
-	// A volume-qualified path only looks like one on Windows, so it is not in
-	// this list: on Linux and macOS "C:\x" is an ordinary relative name.
+
 	for _, p := range []string{"", "/etc/passwd", "../outside.md", "a/../../outside.md", "../../../tmp/x"} {
 		if _, err := fs.Read(p); err == nil {
 			t.Errorf("Read(%q) was allowed", p)
@@ -37,7 +35,6 @@ func TestResolveRejectsEscapes(t *testing.T) {
 	}
 }
 
-// Searching is grep's job; this package only confines it (D-043).
 func TestGrepModes(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)
@@ -65,8 +62,6 @@ func TestGrepModes(t *testing.T) {
 		t.Fatalf("context mode = %+v, want one match between two context lines", hits)
 	}
 
-	// Counting mode must not report the files that matched nothing: grep -rc
-	// prints a zero for every file it looked at.
 	hits, err = fs.Grep(ctx, GrepOptions{Pattern: "shopping", Count: true})
 	if err != nil {
 		t.Fatal(err)
@@ -77,14 +72,12 @@ func TestGrepModes(t *testing.T) {
 		}
 	}
 
-	// No matches is an answer, not an error (grep exits 1).
 	hits, err = fs.Grep(ctx, GrepOptions{Pattern: "nothing like this"})
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("empty result = %+v, %v", hits, err)
 	}
 }
 
-// "shopping list" has to find shopping_list, in contents and in names (D-043).
 func TestGrepLooseAndNames(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)
@@ -115,8 +108,6 @@ func TestGrepLooseAndNames(t *testing.T) {
 	}
 }
 
-// The model supplies typed options, never arguments: a pattern that looks like
-// a flag or a path is still only a pattern (D-043).
 func TestGrepCannotSmuggleFlagsOrEscape(t *testing.T) {
 	if err := CheckGrep(); err != nil {
 		t.Skipf("no grep: %v", err)
@@ -124,17 +115,16 @@ func TestGrepCannotSmuggleFlagsOrEscape(t *testing.T) {
 	fs := testFS(t, map[string]string{"in.md": "inside the sandbox\n"})
 	ctx := context.Background()
 
-	// A flag-shaped pattern is matched literally, not interpreted.
 	if hits, err := fs.Grep(ctx, GrepOptions{Pattern: "-r /etc/passwd"}); err != nil || len(hits) != 0 {
 		t.Fatalf("flag-shaped pattern = %+v, %v", hits, err)
 	}
-	// Dir goes through resolve, so it cannot leave the root.
+
 	for _, dir := range []string{"..", "../..", "/etc", "a/../../.."} {
 		if _, err := fs.Grep(ctx, GrepOptions{Pattern: "root", Dir: dir}); err == nil {
 			t.Fatalf("Grep escaped the sandbox with dir=%q", dir)
 		}
 	}
-	// The argv is ours: only the pattern and "." reach grep as operands.
+
 	args, err := grepArgs(GrepOptions{Pattern: "x", Context: 99}, 20)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +143,7 @@ func TestLoosePattern(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"shopping list", `shopping[-_[:space:]]*list`},
 		{"shopping_list", `shopping[-_[:space:]]*list`},
-		{"a.b", `a\.b`}, // regex metacharacters in the words stay literal
+		{"a.b", `a\.b`},
 	} {
 		if got := loosePattern(tc.in); got != tc.want {
 			t.Errorf("loosePattern(%q) = %q, want %q", tc.in, got, tc.want)

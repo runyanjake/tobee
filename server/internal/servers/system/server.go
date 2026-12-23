@@ -1,5 +1,3 @@
-// Package system is the built-in "system" MCP server: prompts/system/*.md as
-// pinned resources, which the host puts in every system prompt in filename order (D-024).
 package system
 
 import (
@@ -15,8 +13,6 @@ import (
 
 const uriPrefix = "system://prompt/"
 
-// New pins each *.md file in dir. Files are read on every turn, so edits to
-// bind-mounted prompts apply without a restart; new files need one.
 func New(dir string) (*mcpserver.Server, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
 	if err != nil {

@@ -1,6 +1,3 @@
-// Package identity parses the IDENTITY_<NAME> env entries that linked
-// connector accounts to one person before users lived in the database. They
-// are read only to import those people as users once (D-051, D-059).
 package identity
 
 import (
@@ -11,14 +8,11 @@ import (
 
 const envPrefix = "IDENTITY_"
 
-// Directory maps "<connector>:<account>" to a person name.
 type Directory struct {
-	people map[string]string   // account → person
-	byName map[string][]string // person → accounts
+	people map[string]string
+	byName map[string][]string
 }
 
-// Load parses IDENTITY_<NAME>=<connector>:<account>,… from environ. <NAME>
-// is lowercased to form the person's name.
 func Load(environ []string) (*Directory, error) {
 	d := &Directory{people: map[string]string{}, byName: map[string][]string{}}
 	for _, kv := range environ {
@@ -46,7 +40,6 @@ func Load(environ []string) (*Directory, error) {
 	return d, nil
 }
 
-// People returns linked people and their accounts, sorted by name.
 func (d *Directory) People() map[string][]string {
 	out := make(map[string][]string, len(d.byName))
 	for n, accts := range d.byName {

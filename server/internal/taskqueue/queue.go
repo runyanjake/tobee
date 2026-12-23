@@ -1,5 +1,3 @@
-// Package taskqueue is the durable FIFO from ingest to the agent (D-016), and
-// holds parked tasks: a request and question, never a transcript (D-018).
 package taskqueue
 
 import (
@@ -22,7 +20,6 @@ import (
 
 const ParkTTL = 24 * time.Hour
 
-// maxAttempts stops a turn that crashes the process from looping at boot.
 const maxAttempts = 2
 
 var ErrFull = errors.New("taskqueue: full")
@@ -43,8 +40,6 @@ type Resume struct {
 	Asked    time.Time    `json:"asked"`
 }
 
-// PendingCall is a tool call waiting on the user's approval (D-029). On
-// resume it runs exactly as proposed, or not at all.
 type PendingCall struct {
 	ID        string `json:"id"`
 	Tool      string `json:"tool"`
@@ -66,7 +61,7 @@ type Queue struct {
 
 	mu      sync.Mutex
 	pending []*Task
-	parked  map[string]*parked // by task ID
+	parked  map[string]*parked
 	notify  chan struct{}
 }
 
@@ -132,7 +127,6 @@ func (q *Queue) load() error {
 	return nil
 }
 
-// Enqueue consumes the parked record the event answers, if any, into t.Resume.
 func (q *Queue) Enqueue(ev event.Event) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -154,8 +148,6 @@ func (q *Queue) Enqueue(ev event.Event) error {
 	return nil
 }
 
-// matchParked finds the parked task ev answers. Reply keys win over actor
-// keys; among actor matches the most recent question wins. Caller holds q.mu.
 func (q *Queue) matchParked(ev event.Event) *parked {
 	for _, key := range ev.ResumeKeys() {
 		var best *parked
@@ -178,7 +170,6 @@ func (q *Queue) matchParked(ev event.Event) *parked {
 	return nil
 }
 
-// Next leaves the task on disk until Done or Park.
 func (q *Queue) Next(ctx context.Context) (*Task, error) {
 	for {
 		q.mu.Lock()
@@ -210,7 +201,6 @@ func (q *Queue) Done(t *Task) {
 func (q *Queue) Park(t *Task, question string, keys []string, pending *PendingCall) error {
 	request := t.Event.Content
 	if t.Resume != nil {
-		// A follow-up question keeps pointing at what the user first asked.
 		request = t.Resume.Request
 	}
 	p := &parked{TaskID: t.ID, Request: request, Question: question, Pending: pending, Keys: keys, Asked: time.Now()}
@@ -238,7 +228,6 @@ func (q *Queue) signal() {
 }
 
 func (q *Queue) pendingPath(t *Task) string {
-	// Enqueue time leads the name so a directory listing reads in order.
 	return filepath.Join(q.dir, "pending", fmt.Sprintf("%020d-%s.json", t.Enqueued.UnixNano(), t.ID))
 }
 

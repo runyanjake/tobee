@@ -49,7 +49,6 @@ func TestComposeThreadsReplies(t *testing.T) {
 	}
 }
 
-// Outbound mail is allowlisted in code, not by prompt (D-020).
 func TestSendRejectsUnlistedRecipient(t *testing.T) {
 	m, err := New(Config{
 		IMAPAddr: "imap.example.com:993", SMTPAddr: "smtp.example.com:587",

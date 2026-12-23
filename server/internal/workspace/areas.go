@@ -1,5 +1,3 @@
-// Package workspace parses WORKSPACE_AREA_<NAME>[_DESC|_READONLY] env vars into
-// host-directory areas, each a sandboxfs.FS so the model cannot escape it (D-002).
 package workspace
 
 import (
@@ -24,7 +22,6 @@ type Area struct {
 	FS          *sandboxfs.FS
 }
 
-// AreaInfo omits the root path on purpose so discovery never leaks the host location.
 type AreaInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -33,7 +30,7 @@ type AreaInfo struct {
 
 type Areas struct {
 	byName map[string]*Area
-	order  []string // areas in declaration order, lowercased
+	order  []string
 }
 
 func (a *Areas) Get(name string) (*Area, bool) {
@@ -44,7 +41,6 @@ func (a *Areas) Get(name string) (*Area, bool) {
 	return ar, ok
 }
 
-// Len of zero means the workspace server should not be registered.
 func (a *Areas) Len() int {
 	if a == nil {
 		return 0
@@ -70,8 +66,6 @@ func (a *Areas) List() []AreaInfo {
 	return out
 }
 
-// LoadAreas skips entries with no root and reports orphans in the error
-// alongside a usable registry.
 func LoadAreas(env []string, maxFileSize int64) (*Areas, error) {
 	type raw struct {
 		root        string
@@ -134,7 +128,6 @@ func LoadAreas(env []string, maxFileSize int64) (*Areas, error) {
 	var orphanErrs []string
 
 	for _, name := range order {
-		// order holds lowercase names; bySuffix keys are the env suffix, assumed uppercase.
 		raw := bySuffix[strings.ToUpper(name)]
 		if raw == nil {
 			continue

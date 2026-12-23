@@ -1,5 +1,3 @@
-// Package resources is the built-in "resources" MCP server: the model's one
-// read path to any server's MCP resources, routed by the host (D-024).
 package resources
 
 import (
@@ -53,7 +51,6 @@ func listHandler(host *mcphost.Host) mcpserver.Handler {
 		_ = json.Unmarshal(args, &in)
 		var sb strings.Builder
 		for _, r := range host.Resources() {
-			// Pinned resources are already in the system prompt.
 			if r.Pinned || (in.Server != "" && r.Server != in.Server) {
 				continue
 			}

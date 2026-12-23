@@ -60,9 +60,9 @@ func TestEngineDedupsAndAllowlists(t *testing.T) {
 	e.Allow("mail", []string{"Me@Example.com"})
 	_ = e.Register(fixed{name: "mail", events: []event.Event{
 		{ID: "1", Actor: event.Actor{ID: "me@example.com"}, Content: "hi"},
-		{ID: "1", Actor: event.Actor{ID: "me@example.com"}, Content: "hi again"}, // duplicate
-		{ID: "2", Actor: event.Actor{ID: "spam@example.com"}, Content: "buy"},    // not allowed
-		{ID: "3", Content: "no actor"},                                           // timers pass
+		{ID: "1", Actor: event.Actor{ID: "me@example.com"}, Content: "hi again"},
+		{ID: "2", Actor: event.Actor{ID: "spam@example.com"}, Content: "buy"},
+		{ID: "3", Content: "no actor"},
 	}})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -76,7 +76,6 @@ func TestEngineDedupsAndAllowlists(t *testing.T) {
 	}
 }
 
-// flaky fails its first run, then behaves.
 type flaky struct {
 	mu   sync.Mutex
 	runs int

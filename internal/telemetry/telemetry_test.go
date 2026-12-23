@@ -48,7 +48,6 @@ func TestCategoriesAndCorrelation(t *testing.T) {
 	}
 }
 
-// A category attached with Logger.With must not be overridden by the default.
 func TestHandlerRespectsAttachedCategory(t *testing.T) {
 	buf, restore := capture(t)
 	defer restore()
@@ -72,8 +71,6 @@ func TestContentTruncates(t *testing.T) {
 	}
 }
 
-// The tag is derived from the message, so it can never disagree with the text
-// beside it and no call site has to pass one (D-040).
 func TestMarker(t *testing.T) {
 	tests := []struct {
 		msg  string
@@ -88,7 +85,7 @@ func TestMarker(t *testing.T) {
 		{"agent: input", Input, "INPUT"},
 		{"discord: ambient (not addressed); dropping", System, "AMBIENT_NOT_ADDRESSED"},
 		{"jobs: fired", System, "FIRED"},
-		// No "subsystem: event" shape: fall back to the category.
+
 		{"tobee is running — press Ctrl+C to exit", System, "SYSTEM"},
 		{"", Action, "ACTION"},
 		{"", "", "SYSTEM"},
@@ -110,7 +107,6 @@ func TestMarkerIsBounded(t *testing.T) {
 	}
 }
 
-// The original message text survives, so CI's boot-log greps still match.
 func TestHandlerKeepsTheMessageText(t *testing.T) {
 	var buf bytes.Buffer
 	slog.New(NewHandler(slog.NewTextHandler(&buf, nil))).Info("tobee is running — press Ctrl+C to exit")
@@ -126,7 +122,6 @@ func TestHandlerKeepsTheMessageText(t *testing.T) {
 	}
 }
 
-// A categorised record gets the finer tag and keeps its attributes.
 func TestHandlerTagsReasoningRecords(t *testing.T) {
 	var buf bytes.Buffer
 	slog.SetDefault(slog.New(NewHandler(slog.NewTextHandler(&buf, nil))))

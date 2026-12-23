@@ -15,7 +15,6 @@ type mailReporter struct{ m *Mailbox }
 
 func (r mailReporter) Name() string { return Name }
 
-// Render reports lifetime counters; `since` does not narrow them.
 func (r mailReporter) Render(_ context.Context, _ time.Time) (string, string) {
 	r.m.mu.Lock()
 	defer r.m.mu.Unlock()

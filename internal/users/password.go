@@ -12,13 +12,10 @@ import (
 	"strings"
 )
 
-// Iterations is PBKDF2-SHA256's work factor (OWASP 2023). Tests lower it.
 var Iterations = 600_000
 
 const hashScheme = "pbkdf2-sha256"
 
-// HashPassword returns "pbkdf2-sha256$<iterations>$<salt>$<key>". The standard
-// library's PBKDF2 avoids a new dependency for one function.
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 || len(password) > 256 {
 		return "", fmt.Errorf("password must be 8-256 characters")
@@ -35,8 +32,6 @@ func HashPassword(password string) (string, error) {
 	return strings.Join([]string{hashScheme, strconv.Itoa(Iterations), enc.EncodeToString(salt), enc.EncodeToString(key)}, "$"), nil
 }
 
-// CheckPassword reports whether password matches hash. An empty or malformed
-// hash matches nothing.
 func CheckPassword(hash, password string) bool {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 4 || parts[0] != hashScheme {
@@ -56,7 +51,6 @@ func CheckPassword(hash, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-// VerifyPassword reports whether password is login's current password.
 func (s *Service) VerifyPassword(ctx context.Context, login, password string) bool {
 	_, err := s.Authenticate(ctx, login, password)
 	return err == nil

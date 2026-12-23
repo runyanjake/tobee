@@ -61,7 +61,7 @@ func TestImportCarriesMemoryAndSessionOnce(t *testing.T) {
 	if !strings.Contains(string(b), `"person":"`+id+`"`) || !strings.Contains(string(b), "users/"+id+"/.tobee/conversations/a.md") {
 		t.Fatalf("session not rekeyed: %s", b)
 	}
-	// Booting again with the same env changes nothing.
+
 	if err := Import(ctx, s, people, sessions); err != nil {
 		t.Fatal(err)
 	}

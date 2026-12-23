@@ -1,24 +1,14 @@
-// Pipeline for tobee-web, the settings web app. Configure it as its own
-// Jenkins job with Script Path `web/Jenkinsfile`; the agent keeps the root
-// Jenkinsfile. The two deploy as separate compose projects, so neither
-// pipeline's teardown touches the other service.
 pipeline {
   agent any
 
   environment {
     COMPOSE_FILE = 'web/docker-compose.yml'
 
-    // Discord webhook for post-build notifications (Secret text credential).
     DISCORD_WEBHOOK = credentials('discord-pws-builds-channel-webhook')
 
-    // Default zone for new users (D-055).
     TZ = 'America/Los_Angeles'
-    // Public URL, routed by the host's Traefik (labels in web/docker-compose.yml).
     WEB_URL = 'https://tobee.whitney.rip'
-    // Traefik serves HTTPS, so the sign-in cookie is Secure.
     WEB_SECURE_COOKIE = 'true'
-    // Self sign-up (D-063). For an invite code, add a Secret text credential
-    // and bind it here: WEB_SIGNUP_CODE = credentials('tobee-signup-code').
     WEB_SIGNUP = 'true'
     LOG_LEVEL = 'info'
   }
@@ -38,8 +28,6 @@ pipeline {
 
     stage('Lint') {
       steps {
-        // Build context, not a bind mount: works with a containerized Jenkins
-        // talking to the host daemon (same as the agent's pipeline).
         sh 'docker build -f web/Dockerfile --target lint -t tobee-web-lint .'
       }
     }
@@ -65,7 +53,6 @@ TZ=${TZ}
 LOG_LEVEL=${LOG_LEVEL}
 EOF
           docker compose -f "$COMPOSE_FILE" config -q
-          # Traefik owns this network; the web app is unreachable without it.
           docker network inspect traefik >/dev/null 2>&1 \
             || { echo "docker network 'traefik' not found: start Traefik first" >&2; exit 1; }
         '''
@@ -74,7 +61,6 @@ EOF
 
     stage('Teardown') {
       steps {
-        // The data directory is a bind mount and is never removed here.
         sh 'docker compose -f "$COMPOSE_FILE" down --remove-orphans'
       }
     }
@@ -87,9 +73,6 @@ EOF
 
     stage('Health Check') {
       steps {
-        // The image's HEALTHCHECK calls /healthz, which answers once the
-        // database is readable. Wait for Docker to report it healthy, then
-        // check the sign-in page renders.
         sh '''
           set -eu
           cid="$(docker compose -f "$COMPOSE_FILE" ps -q tobee-web)"
@@ -107,8 +90,7 @@ EOF
           done
           docker exec "$cid" wget -qO- http://127.0.0.1:8080/login | grep -q "Sign in" \
             || { echo "sign-in page not served" >&2; exit 1; }
-          # Both services must read and write the same data directory: the
-          # web app's users and settings are only seen by the agent through it.
+          # Users and settings reach the agent only through the shared data directory.
           mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
           web_data="$(mount "$cid")"
           agent="$(docker ps -q --filter label=com.docker.compose.project=tobee --filter label=com.docker.compose.service=tobee)"
@@ -120,8 +102,7 @@ EOF
           else
             echo "agent not running; web data: $web_data"
           fi
-          # End to end through Traefik. A warning, not a failure: the first
-          # deploy can come up before DNS or the certificate is ready.
+          # Only a warning: the first deploy can come up before DNS or the certificate.
           if command -v curl >/dev/null && curl -sf -m 10 "$WEB_URL/healthz" >/dev/null; then
             echo "reachable at $WEB_URL"
           else
@@ -169,7 +150,6 @@ ${commitText}"""
       sh 'docker compose -f "$COMPOSE_FILE" logs --tail=200 || true'
     }
     cleanup {
-      // The rendered env file never outlives the build.
       sh 'rm -f web/.env.web'
     }
   }

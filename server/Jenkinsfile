@@ -1,37 +1,22 @@
-// Pipeline for the agent (server/). Configure the Jenkins job with Script
-// Path `server/Jenkinsfile`; the web app has its own job (web/Jenkinsfile).
 pipeline {
   agent any
 
   environment {
-    // Which LLM server to deploy against: 'ollama' (bundled GPU sidecar) or
-    // 'llamacpp' (the host's shared llm-server on the `ai` network). The
-    // "Select backend" stage derives COMPOSE_FILE, LLM_BASE_URL and LLM_MODEL.
     LLM_BACKEND = 'llamacpp'
 
-    // Secret. Set in Jenkins as a "Secret text" credential.
     DISCORD_TOKEN = credentials('tobee-discord-token')
 
-    // Runtime log level. Stored as a Secret text credential so it can be
-    // dialled up to debug from the Jenkins UI without editing this file.
-    // Accepts debug | info | warn | error.
     LOG_LEVEL = credentials('tobee-log-level')
 
-    // Discord webhook for post-build notifications. Stored as a Secret
-    // text credential. Consumed by discordSend in post.always.
     DISCORD_WEBHOOK = credentials('discord-pws-builds-channel-webhook')
 
-    // Non-secret instance config. Edit here to retarget the deploy.
     DISCORD_CHANNEL_ID = '1479309607724650649'
-    // Wall-clock zone for reminders and <context>. Without it the container
-    // runs on UTC and the agent schedules against the wrong clock (D-031).
     TZ                 = 'America/Los_Angeles'
   }
 
   options {
     timestamps()
     disableConcurrentBuilds()
-    // Generous: the first deploy pulls the model (several GB) before tobee starts.
     timeout(time: 30, unit: 'MINUTES')
   }
 
@@ -49,14 +34,11 @@ pipeline {
             case 'ollama':
               env.COMPOSE_FILE    = 'server/docker-compose.ollama.yml'
               env.LLM_BASE_URL    = 'http://ollama:11434/v1'
-              // Any instruction-tuned Ollama model; output is schema-constrained
-              // (see .claude/DESIGN.md D-023).
               env.LLM_MODEL       = 'qwen2.5:7b'
               break
             case 'llamacpp':
               env.COMPOSE_FILE    = 'server/docker-compose.llamacpp.yml'
               env.LLM_BASE_URL    = 'http://llm-server:8080/v1'
-              // A section name in the llama_cpp stack's models.ini.
               env.LLM_MODEL       = 'qwen2.5-7b'
               break
             default:
@@ -68,27 +50,18 @@ pipeline {
 
     stage('Lint') {
       steps {
-        // gofmt + go vet run inside the Dockerfile's `lint` target. Using the
-        // build context (not a bind mount) keeps this working when Jenkins is
-        // containerized and talks to the host Docker daemon — a bind-mounted
-        // workspace would resolve against the host and come up empty.
         sh 'docker build -f server/Dockerfile --target lint -t tobee-lint .'
       }
     }
 
     stage('Test') {
       steps {
-        // Runs go test against the GNU grep the runtime image installs, so a
-        // grep variant that behaves differently fails here and not in a turn
-        // (D-043). Same build-context reasoning as Lint.
         sh 'docker build -f server/Dockerfile --target test -t tobee-test .'
       }
     }
 
     stage('Configure') {
       steps {
-        // Render the runtime env file the prod compose reads via env_file.
-        // Removed again in post.always so the token never lingers on disk.
         sh '''
           set -eu
           umask 077
@@ -114,17 +87,12 @@ EOF
           : "${DISCORD_TOKEN:?DISCORD_TOKEN is empty}" "${LLM_MODEL:?LLM_MODEL is empty}" "${LOG_LEVEL:?LOG_LEVEL is empty}"
 
           if [ "$LLM_BACKEND" = ollama ]; then
-            # Verify the host can actually pass the GPU into a container. Without
-            # this Ollama silently runs on CPU and nothing would fail loudly.
             docker run --rm --gpus all ubuntu:22.04 nvidia-smi -L >/dev/null 2>&1 \
               || { echo "GPU passthrough failed: install the Nvidia driver + nvidia-container-toolkit" >&2; exit 1; }
           else
-            # The shared server is not ours to start, so check it before Teardown.
-            # llama.cpp answers an oversized prompt with a 400, and a tobee prompt
-            # with a full history does not fit in a small context (D-049).
             docker network inspect ai >/dev/null 2>&1 \
               || { echo "docker network 'ai' not found: start the llama_cpp stack first" >&2; exit 1; }
-            # Asking for the model's props also loads it, so a bad file fails here.
+            # llama.cpp rejects an oversized prompt with a 400, so the model needs a 12288-token context.
             n_ctx="$(docker exec llm-server curl -sf -m 180 "http://localhost:8080/props?model=$LLM_MODEL" \
               | grep -oE '"n_ctx":[0-9]+' | head -1 | cut -d: -f2)"
             [ -n "$n_ctx" ] || { echo "llm-server is down or cannot load $LLM_MODEL" >&2; exit 1; }
@@ -132,7 +100,6 @@ EOF
               || { echo "$LLM_MODEL has $n_ctx tokens of context, tobee needs 12288: raise its ctx-size in the llama_cpp stack's models.ini" >&2; exit 1; }
           fi
 
-          # server/.env.prod must already exist here — compose reads it as an env_file.
           docker compose -f "$COMPOSE_FILE" config -q
         '''
       }
@@ -140,16 +107,12 @@ EOF
 
     stage('Teardown') {
       steps {
-        // Safe: named volumes (ollama-models) and the ./data bind mount are
-        // never removed without --volumes, so the pulled model + memory persist.
         sh 'docker compose -f "$COMPOSE_FILE" down --remove-orphans'
-        // Deploys from before the move to server/ ran compose from the
-        // workspace root, under a project named after the workspace. Their
-        // containers carry that working dir; remove them so two agents never
-        // share one Discord token. Volumes and the data mount are kept. A
-        // no-op once they are gone.
         sh '''
           set -eu
+          # Containers from deploys made before the move to server/ carry the workspace
+          # root as their compose working dir. Remove them so two agents never share
+          # one Discord token. Volumes and the data mount are kept.
           old="$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$WORKSPACE")"
           if [ -n "$old" ]; then
             echo "removing pre-move containers: $old"
@@ -161,8 +124,6 @@ EOF
 
     stage('Build & Deploy') {
       steps {
-        // With Ollama this blocks until it is healthy and the model pull
-        // completes (tobee depends_on service_completed_successfully).
         sh 'docker compose -f "$COMPOSE_FILE" up -d --build'
       }
     }
@@ -172,7 +133,6 @@ EOF
         sh '''
           set -eu
 
-          # llm-server was already checked in Preflight.
           if [ "$LLM_BACKEND" = ollama ]; then
             ocid="$(docker compose -f "$COMPOSE_FILE" ps -q ollama)"
             [ -n "$ocid" ] || { echo "ollama container not found" >&2; exit 1; }
@@ -186,7 +146,6 @@ EOF
             done
           fi
 
-          # tobee has no port or healthcheck; assert the process didn't crash.
           tcid="$(docker compose -f "$COMPOSE_FILE" ps -q tobee)"
           [ -n "$tcid" ] || { echo "tobee container not found" >&2; exit 1; }
           status="$(docker inspect -f '{{.State.Status}}' "$tcid")"
@@ -202,10 +161,6 @@ EOF
           tcid="$(docker compose -f "$COMPOSE_FILE" ps -q tobee)"
           [ -n "$tcid" ] || { echo "tobee container not found" >&2; exit 1; }
 
-          # "tobee is running" means every MCP server connected and every source
-          # started. Sources retry on failure instead of exiting, so a bad token
-          # would still boot: "discord: connected" is the end-to-end signal that
-          # the gateway actually authenticated.
           deadline=$(( $(date +%s) + 60 ))
           while :; do
             logs="$(docker logs "$tcid" 2>&1)"
@@ -219,8 +174,7 @@ EOF
             [ "$(date +%s)" -ge "$deadline" ] && { echo "timed out waiting for tobee boot log" >&2; echo "$logs" | tail -50 >&2; exit 1; }
             sleep 2
           done
-          # The agent and the web app must share one data directory: users and
-          # settings reach the agent only through it.
+          # Users and settings reach the agent only through the shared data directory.
           mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
           agent_data="$(mount "$tcid")"
           web="$(docker ps -q --filter label=com.docker.compose.project=tobee-web --filter label=com.docker.compose.service=tobee-web)"
@@ -238,8 +192,6 @@ EOF
 
   post {
     always {
-      // Post-build notification to Discord. Requires the Discord Notifier
-      // plugin and a webhook URL in the tobee-discord-webhook credential.
       script {
         def result = currentBuild.currentResult
         def emoji = result == 'SUCCESS' ? ':green_circle:' :
@@ -277,8 +229,6 @@ ${commitText}"""
       sh 'docker compose -f "$COMPOSE_FILE" logs --tail=200 || true'
     }
     cleanup {
-      // Runs last, after the failure diagnostics above, so .env.prod is still
-      // present when they execute. The secret never outlives the build.
       sh 'rm -f server/.env.prod'
     }
   }

@@ -13,7 +13,6 @@ const (
 	RoleTool      Role = "tool"
 )
 
-// Message with RoleTool must set ToolCallID; Content carries the tool output.
 type Message struct {
 	Role       Role       `json:"role"`
 	Content    string     `json:"content,omitempty"`
@@ -22,8 +21,7 @@ type Message struct {
 	Name       string     `json:"name,omitempty"`
 }
 
-// MarshalJSON always emits content: LM Studio rejects assistant messages without it,
-// so a tool-call-only turn sends "content": null.
+// Always emits content: LM Studio rejects assistant messages without it.
 func (m Message) MarshalJSON() ([]byte, error) {
 	type wire struct {
 		Role       Role            `json:"role"`
@@ -54,7 +52,6 @@ type ToolCall struct {
 	Function FunctionCall `json:"function"`
 }
 
-// Arguments is a JSON-encoded string, as OpenAI-compatible servers emit it.
 type FunctionCall struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`

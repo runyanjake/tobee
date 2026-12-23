@@ -1,5 +1,3 @@
-// Package discord is the Discord connector: an ingest source, a delivery
-// channel (with edits and reactions), and an MCP server, all in one Bot (D-017).
 package discord
 
 import (
@@ -21,12 +19,11 @@ import (
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
 )
 
-// Name is shared by the event source, the delivery channel, and the MCP server.
 const Name = "discord"
 
 type Config struct {
 	Token     string
-	ChannelID string // optional; restricts handling to this channel
+	ChannelID string
 }
 
 type Bot struct {
@@ -34,18 +31,16 @@ type Bot struct {
 	channelID string
 
 	emitMu sync.RWMutex
-	emit   ingest.Emit // nil while the source is not running
+	emit   ingest.Emit
 
 	namesMu sync.RWMutex
-	names   map[string]string // user ID → display name
+	names   map[string]string
 
-	// Lookups behind the addressing rules. Both are cheap in-memory hits
-	// after the first message from a guild or channel.
 	rolesMu sync.RWMutex
-	roles   map[string]map[string]bool // guild ID → role IDs the bot holds
+	roles   map[string]map[string]bool
 
 	chanMu sync.Mutex
-	chans  map[string]channelInfo // channel ID → thread shape and membership
+	chans  map[string]channelInfo
 
 	statsMu sync.RWMutex
 	rxLog   []rxEvent
@@ -60,12 +55,10 @@ type rxEvent struct {
 	Ch string
 }
 
-// channelInfo answers "is this a thread, whose, and are we in it" without a
-// REST call per message. Invalidated when the bot posts to the channel.
 type channelInfo struct {
 	isThread bool
 	parentID string
-	botIn    bool // the bot is a member of this thread
+	botIn    bool
 	at       time.Time
 }
 
@@ -81,8 +74,7 @@ func New(cfg Config) (*Bot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create discord session: %w", err)
 	}
-	// Privileged intent (also enable it in the developer portal): without it guild
-	// m.Content is empty unless the bot is @-mentioned, breaking bare-name addressing.
+
 	session.Identify.Intents = discordgo.IntentsAllWithoutPrivileged | discordgo.IntentMessageContent
 
 	b := &Bot{
@@ -128,7 +120,7 @@ func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
 	b.statsMu.Lock()
 	b.connect = time.Now()
 	b.statsMu.Unlock()
-	b.remember(r.User) // so <@selfID> rewrites before anyone else mentions the bot
+	b.remember(r.User)
 	slog.Info("discord: ready", "user", r.User.Username, "guilds", len(r.Guilds))
 	if b.channelID != "" {
 		slog.Info("discord: listening on channel", "id", b.channelID)
@@ -199,13 +191,8 @@ func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) 
 	emit(ev)
 }
 
-// nameRe detects bare-name addressing; \b also matches plain-text "@TOBEE"
-// because @ is a non-word character.
 var nameRe = regexp.MustCompile(`(?i)\btobee\b`)
 
-// isAddressed decides whether a message is for tobee and says which rule
-// admitted it (D-032). Cheap in-memory rules run before any lookup, so an
-// ambient message costs nothing but a regex.
 func (b *Bot) isAddressed(s *discordgo.Session, m *discordgo.MessageCreate) (bool, string) {
 	selfID := s.State.User.ID
 	if ok, why := addressedInMessage(m, selfID); ok {
@@ -220,12 +207,9 @@ func (b *Bot) isAddressed(s *discordgo.Session, m *discordgo.MessageCreate) (boo
 	return false, ""
 }
 
-// addressedInMessage holds the rules the message answers by itself, with no
-// guild or channel lookup.
 func addressedInMessage(m *discordgo.MessageCreate, selfID string) (bool, string) {
 	switch {
 	case m.GuildID == "":
-		// A DM has no ambient chatter: every message in it is the request.
 		return true, "dm"
 	case mentionsUser(m, selfID):
 		return true, "mention"
@@ -237,8 +221,8 @@ func addressedInMessage(m *discordgo.MessageCreate, selfID string) (bool, string
 	return false, ""
 }
 
-// mentionsUser also checks the raw tokens: a mention can be missing from
-// m.Mentions on a gateway state race. `!` is the legacy nickname form.
+// A mention can be missing from m.Mentions on a gateway state race, so the raw
+// tokens are checked too.
 func mentionsUser(m *discordgo.MessageCreate, userID string) bool {
 	if userID == "" {
 		return false
@@ -256,9 +240,8 @@ func repliesToUser(m *discordgo.MessageCreate, userID string) bool {
 	return userID != "" && ref != nil && ref.Author != nil && ref.Author.ID == userID
 }
 
-// mentionsOwnRole catches "@TOBEE" resolving to the bot's integration-managed
-// role rather than its user: Discord sends <@&roleID>, which never appears in
-// m.Mentions, so this read as ambient chatter before D-032.
+// "@TOBEE" can resolve to the bot's managed role, sent as <@&id>, which never
+// appears in m.Mentions.
 func (b *Bot) mentionsOwnRole(s *discordgo.Session, m *discordgo.MessageCreate, selfID string) bool {
 	if len(m.MentionRoles) == 0 || m.GuildID == "" {
 		return false
@@ -266,8 +249,6 @@ func (b *Bot) mentionsOwnRole(s *discordgo.Session, m *discordgo.MessageCreate, 
 	return pingsRole(m.MentionRoles, m.GuildID, b.selfRoles(s, m.GuildID, selfID))
 }
 
-// pingsRole reports whether any pinged role is one of own. The @everyone role's
-// ID is the guild's own, and pinging everyone is not addressing tobee.
 func pingsRole(pinged []string, guildID string, own map[string]bool) bool {
 	for _, id := range pinged {
 		if id != "" && id != guildID && own[id] {
@@ -277,9 +258,6 @@ func pingsRole(pinged []string, guildID string, own map[string]bool) bool {
 	return false
 }
 
-// selfRoles is the set of role IDs the bot holds in a guild. State usually has
-// the bot's own member from GUILD_CREATE; the REST fallback is cached because
-// roles change far less often than messages arrive.
 func (b *Bot) selfRoles(s *discordgo.Session, guildID, selfID string) map[string]bool {
 	if selfID == "" {
 		return nil
@@ -314,8 +292,6 @@ func roleSet(ids []string) map[string]bool {
 	return set
 }
 
-// inOwnThread admits every message in a thread tobee is a member of — it is
-// already part of that conversation, so follow-ups need no mention.
 func (b *Bot) inOwnThread(s *discordgo.Session, channelID, selfID string) bool {
 	if selfID == "" {
 		return false
@@ -324,9 +300,6 @@ func (b *Bot) inOwnThread(s *discordgo.Session, channelID, selfID string) bool {
 	return info.isThread && info.botIn
 }
 
-// inScope applies DISCORD_CHANNEL_ID. A DM is always in scope, and so is a
-// thread hanging off the configured channel: a thread has its own channel ID,
-// so a plain equality check would drop every message in one.
 func (b *Bot) inScope(s *discordgo.Session, m *discordgo.MessageCreate) bool {
 	if b.channelID == "" || m.GuildID == "" || m.ChannelID == b.channelID {
 		return true
@@ -335,9 +308,6 @@ func (b *Bot) inScope(s *discordgo.Session, m *discordgo.MessageCreate) bool {
 	return info.isThread && info.parentID == b.channelID
 }
 
-// channelInfo caches the thread shape of a channel and whether the bot is in
-// it. One REST pair per channel per TTL at worst; Send invalidates the entry
-// so a thread the bot just posted in is recognised immediately.
 func (b *Bot) channelInfo(s *discordgo.Session, channelID, selfID string) channelInfo {
 	b.chanMu.Lock()
 	if info, ok := b.chans[channelID]; ok && time.Since(info.at) < channelInfoTTL {
@@ -360,7 +330,6 @@ func (b *Bot) channelInfo(s *discordgo.Session, channelID, selfID string) channe
 		info.isThread = true
 		info.parentID = ch.ParentID
 		if selfID != "" {
-			// A 404 here is the normal "not a member" answer.
 			_, err := s.ThreadMember(channelID, selfID, false)
 			info.botIn = err == nil
 		}
@@ -381,8 +350,6 @@ func (b *Bot) forgetChannel(channelID string) {
 	b.chanMu.Unlock()
 }
 
-// Send returns the last chunk's ID; edits only make sense for one-chunk
-// messages like the plan announcement.
 func (b *Bot) Send(_ context.Context, to event.Address, text string) (string, error) {
 	text = b.rewriteOutboundMentions(text)
 	chunks := splitMessage(text)
@@ -399,8 +366,7 @@ func (b *Bot) Send(_ context.Context, to event.Address, text string) (string, er
 			lastID = msg.ID
 		}
 	}
-	// Posting to a thread joins it; a stale "not a member" would keep the
-	// thread rule off for the rest of the TTL.
+
 	b.forgetChannel(to.Channel)
 	return lastID, nil
 }
@@ -416,9 +382,6 @@ func (b *Bot) Edit(_ context.Context, to event.Address, messageID, text string) 
 	return nil
 }
 
-// Mention is the ping Discord parses in message content. The ID we store is
-// the author's user snowflake (event.Actor.ID ← m.Author.ID), which is what
-// <@id> needs; the display name is not usable for this (D-036).
 func (b *Bot) Mention(userID string) string {
 	if strings.TrimSpace(userID) == "" {
 		return ""
@@ -426,8 +389,6 @@ func (b *Bot) Mention(userID string) string {
 	return "<@" + userID + ">"
 }
 
-// React ignores ctx: discordgo's REST calls don't take one. Removing the
-// bot's own reaction needs no Manage Messages permission.
 func (b *Bot) React(_ context.Context, to event.Address, messageID, emoji string, add bool) error {
 	if messageID == "" {
 		return nil
@@ -444,7 +405,6 @@ func (b *Bot) React(_ context.Context, to event.Address, messageID, emoji string
 	return nil
 }
 
-// Server's tool is only for posting elsewhere; replies are delivered in code (D-017).
 func (b *Bot) Server(instructions string) *mcpserver.Server {
 	srv := mcpserver.New(Name, instructions)
 	srv.Add(mcpserver.Tool{
@@ -471,8 +431,7 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 			if strings.TrimSpace(in.ChannelID) == "" || strings.TrimSpace(in.Text) == "" {
 				return "", fmt.Errorf("channel_id and text are required")
 			}
-			// The reply to this conversation is sent in code; a send here would
-			// deliver it twice (D-017).
+
 			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == strings.TrimSpace(in.ChannelID) {
 				return "", fmt.Errorf("that is the current conversation; your reply is delivered automatically, so call reply instead")
 			}
@@ -511,11 +470,8 @@ func (b *Bot) remember(u *discordgo.User) {
 	b.namesMu.Unlock()
 }
 
-// mentionRe matches user mentions only; `!` is the legacy nickname form.
-// Role (`<@&id>`) and channel (`<#id>`) tokens deliberately don't match.
 var mentionRe = regexp.MustCompile(`<@!?(\d+)>`)
 
-// rewriteMentions leaves uncached IDs as raw tokens so the ID survives.
 func (b *Bot) rewriteMentions(s string) string {
 	if s == "" || !strings.Contains(s, "<@") {
 		return s
@@ -535,12 +491,8 @@ func (b *Bot) rewriteMentions(s string) string {
 	})
 }
 
-// roleRe matches role mentions. "@TOBEE" becomes one of these whenever the
-// bot's managed role shares its name, so the raw token would otherwise reach
-// the model as noise.
 var roleRe = regexp.MustCompile(`<@&(\d+)>`)
 
-// rewriteRoles names the role, leaving unresolvable IDs as raw tokens.
 func (b *Bot) rewriteRoles(s *discordgo.Session, guildID, content string) string {
 	if guildID == "" || !strings.Contains(content, "<@&") {
 		return content
@@ -558,8 +510,6 @@ func (b *Bot) rewriteRoles(s *discordgo.Session, guildID, content string) string
 	})
 }
 
-// rewriteOutboundMentions turns `@displayname` into real pings. Longer names
-// go first so a name that prefixes another can't steal its match.
 func (b *Bot) rewriteOutboundMentions(s string) string {
 	if s == "" || !strings.Contains(s, "@") {
 		return s
@@ -589,7 +539,6 @@ func (b *Bot) rewriteOutboundMentions(s string) string {
 	return s
 }
 
-// displayName prefers GlobalName (the new display name) over legacy Username.
 func displayName(u *discordgo.User) string {
 	if u == nil {
 		return ""

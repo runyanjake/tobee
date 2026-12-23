@@ -56,7 +56,6 @@ func (s *site) user(login string) store.User {
 	return u
 }
 
-// browser is a signed-in client that remembers the page's CSRF token.
 type browser struct {
 	s    *site
 	c    *http.Client
@@ -181,7 +180,6 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 	s.svc.Link(context.Background(), other.ID, "discord", "2")
 	b := s.signIn("jake")
 
-	// Nothing names another user: the old per-user and list pages are gone.
 	for _, path := range []string{"/users", "/users/" + other.ID} {
 		if code, _ := b.get(path); code != http.StatusNotFound {
 			t.Fatalf("%s: %d", path, code)
@@ -205,17 +203,16 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 		t.Fatalf("other user changed: %+v", o)
 	}
 
-	// The same form submitted again carries an old version and is refused.
 	code, body = b.post("/settings", url.Values{"version": {"1"}, "display_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}})
 	if code != http.StatusConflict || !strings.Contains(body, "changed somewhere else") {
 		t.Fatalf("stale save: %d\n%s", code, body)
 	}
-	// A bad zone is explained and the form keeps what was typed.
+
 	code, body = b.post("/settings", url.Values{"version": {"2"}, "display_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, "Unknown time zone") || !strings.Contains(body, `value="Typed"`) {
 		t.Fatalf("bad zone: %d\n%s", code, body)
 	}
-	// Unlinking someone else's account by ID does nothing.
+
 	links, _ := s.svc.DB.For(other.ID).Integrations(context.Background())
 	if code, _ = b.post("/settings/integrations/"+strconv.FormatInt(links[0].ID, 10)+"/delete", url.Values{}); code != http.StatusNotFound {
 		t.Fatalf("unlink other's account: %d", code)

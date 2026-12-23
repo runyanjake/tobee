@@ -16,37 +16,26 @@ import (
 	"time"
 )
 
-// Searching is grep's job, not ours. A hand-written scanner had to reinvent
-// counts, context windows and name matching, and got the ordering wrong; the
-// real tool already has all of it. This runs grep itself, confined to the
-// sandbox, with an argv we build from typed options — the model never supplies
-// a flag (D-043).
 const (
 	grepTimeout   = 20 * time.Second
-	grepMaxOutput = 512 * 1024 // grep can emit far more than a turn can use
+	grepMaxOutput = 512 * 1024
 	grepMaxLimit  = 200
 )
 
-// GrepBin is the binary to run. Overridable so an operator can pin a path;
-// the output parser expects grep's standard formats.
 var GrepBin = "grep"
 
-// GrepOptions is the whole surface the model can influence. Everything here is
-// typed, so nothing it sends can become an argument of its own.
 type GrepOptions struct {
-	Pattern string // required; literal unless Regexp
-	Dir     string // scope-relative subtree, "" for the whole sandbox
-	Regexp  bool   // treat Pattern as an extended regular expression
-	Loose   bool   // "shopping list" also matches shopping_list and shopping-list
-	Word    bool   // whole words only
-	Case    bool   // case-sensitive; the default is insensitive
-	Context int    // lines either side of a match
-	Count   bool   // per-file match counts instead of lines
-	Limit   int    // max rows returned
+	Pattern string
+	Dir     string
+	Regexp  bool
+	Loose   bool
+	Word    bool
+	Case    bool
+	Context int
+	Count   bool
+	Limit   int
 }
 
-// GrepHit is one row of output. Count is set in counting mode; Line and Text
-// in line mode, where Context marks a surrounding line rather than a match.
 type GrepHit struct {
 	Path    string
 	Line    int
@@ -55,14 +44,11 @@ type GrepHit struct {
 	Context bool
 }
 
-// Grep runs grep inside the sandbox and returns its rows. A pattern that
-// matches nothing is not an error.
 func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 	if strings.TrimSpace(o.Pattern) == "" {
 		return nil, fmt.Errorf("pattern is required")
 	}
-	// The path goes through resolve, which is the security boundary: grep only
-	// ever sees a directory we computed (D-002).
+
 	root := m.Root
 	if o.Dir != "" {
 		abs, err := m.resolve(o.Dir)
@@ -72,7 +58,7 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 		root = abs
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
-		return nil, nil // nothing there yet
+		return nil, nil
 	}
 
 	limit := o.Limit
@@ -87,8 +73,7 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 	ctx, cancel := context.WithTimeout(ctx, grepTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, GrepBin, args...)
-	// Running in the root means grep prints paths relative to it, so no host
-	// path can reach the model, and "." is the only path argument it gets.
+
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 	stdout, err := cmd.StdoutPipe()
@@ -99,9 +84,8 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 		return nil, fmt.Errorf("grep: %w (is %q installed?)", err, GrepBin)
 	}
 	hits := parseGrep(io.LimitReader(stdout, grepMaxOutput), o.Count, limit)
-	_, _ = io.Copy(io.Discard, stdout) // drain so grep is never blocked on a full pipe
+	_, _ = io.Copy(io.Discard, stdout)
 	if err := cmd.Wait(); err != nil {
-		// Exit 1 is grep's "no matches"; anything else is a real failure.
 		var ee *exec.ExitError
 		if ok := asExitError(err, &ee); !ok || ee.ExitCode() != 1 {
 			if ctx.Err() != nil {
@@ -113,13 +97,13 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 	return hits, nil
 }
 
-// grepArgs builds the argv. Only flags named here can ever be passed, and the
-// pattern and path are placed after "--" so neither can look like one.
+// Only flags built here reach grep, and the pattern and path go after "--" so
+// neither can be read as a flag.
 func grepArgs(o GrepOptions, limit int) ([]string, error) {
 	args := []string{
-		"-r", // recursive, and does not follow symlinks found while walking
-		"-s", // stay quiet about unreadable files
-		"-I", // skip binaries
+		"-r",
+		"-s",
+		"-I",
 	}
 	if o.Count {
 		args = append(args, "-c")
@@ -128,7 +112,7 @@ func grepArgs(o GrepOptions, limit int) ([]string, error) {
 		if o.Context > 0 {
 			args = append(args, "-C", strconv.Itoa(min(o.Context, 10)))
 		}
-		args = append(args, "-m", strconv.Itoa(limit)) // per file, so one file can't fill the answer
+		args = append(args, "-m", strconv.Itoa(limit))
 	}
 	if !o.Case {
 		args = append(args, "-i")
@@ -140,8 +124,6 @@ func grepArgs(o GrepOptions, limit int) ([]string, error) {
 	pattern := o.Pattern
 	switch {
 	case o.Loose:
-		// Natural language rarely matches a filename or a heading exactly:
-		// "shopping list" has to find shopping_list too (D-043).
 		pattern = loosePattern(o.Pattern)
 		args = append(args, "-E")
 	case o.Regexp:
@@ -152,8 +134,6 @@ func grepArgs(o GrepOptions, limit int) ([]string, error) {
 	return append(args, "--", pattern, "."), nil
 }
 
-// loosePattern lets any run of spaces, hyphens and underscores stand for any
-// other, so one phrase matches every spelling of it.
 func loosePattern(q string) string {
 	var parts []string
 	for _, w := range strings.FieldsFunc(q, func(r rune) bool {
@@ -167,8 +147,6 @@ func loosePattern(q string) string {
 	return strings.Join(parts, "[-_[:space:]]*")
 }
 
-// grepLine matches both of grep's forms: "path:line:text" for a match and
-// "path-line-text" for a context line.
 var grepLine = regexp.MustCompile(`^(.*?)([:-])([0-9]+)[:-](.*)$`)
 
 func parseGrep(r io.Reader, counting bool, limit int) []GrepHit {
@@ -184,7 +162,7 @@ func parseGrep(r io.Reader, counting bool, limit int) []GrepHit {
 			}
 			count, err := strconv.Atoi(n)
 			if err != nil || count == 0 {
-				continue // grep -r -c lists every file, including the ones with none
+				continue
 			}
 			out = append(out, GrepHit{Path: path, Count: count})
 			continue
@@ -207,10 +185,6 @@ func parseGrep(r io.Reader, counting bool, limit int) []GrepHit {
 	return out
 }
 
-// MatchNames returns the paths whose name matches a phrase, ignoring case,
-// separators and spacing, so "Shopping List" finds shopping_list.md. grep
-// reads contents; this is the other half, and it is why a file named after a
-// topic was unfindable (D-042, D-043).
 func (m *FS) MatchNames(phrase, relDir string, limit int) ([]string, error) {
 	want := normalizeName(phrase)
 	if want == "" {
@@ -232,8 +206,6 @@ func (m *FS) MatchNames(phrase, relDir string, limit int) ([]string, error) {
 	return out, nil
 }
 
-// normalizeName drops case, separators and the extension so every spelling of
-// a name compares equal.
 func normalizeName(p string) string {
 	p = strings.TrimSuffix(p, filepath.Ext(p))
 	var b strings.Builder
@@ -246,16 +218,10 @@ func normalizeName(p string) string {
 	return b.String()
 }
 
-// grepOnce logs which grep is in use, once, so a surprising build shows up in
-// the boot log rather than in a parsing bug.
 var grepOnce sync.Once
 
-// CheckGrep proves the binary works by running a real search with the same
-// argv the tools use, not by reading its version. A version string can't tell
-// GNU from a variant, and the failure that matters is a grep that runs but
-// rejects a flag — BusyBox has no -I, so on Alpine the whole feature turns on
-// /usr/bin (GNU, from the grep package) winning over /bin (BusyBox) on PATH.
-// Boot is the right place to find that out (D-043).
+// Runs a real search rather than reading the version: BusyBox grep has no -I and
+// only fails when a search uses it.
 func CheckGrep() error {
 	out, err := exec.Command(GrepBin, "--version").Output()
 	if err != nil {
@@ -272,8 +238,6 @@ func CheckGrep() error {
 	return nil
 }
 
-// grepSelfTest searches a throwaway tree, exercising both output modes and the
-// flags every call passes, and checks the rows parse back as expected.
 func grepSelfTest() error {
 	dir, err := os.MkdirTemp("", "tobee-grep-*")
 	if err != nil {
@@ -284,8 +248,7 @@ func grepSelfTest() error {
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 		return fmt.Errorf("temp dir: %w", err)
 	}
-	// Three files: a two-line match, a nested alternate spelling for the loose
-	// pattern, and one with no match so counting mode's zero rows are covered.
+
 	for path, body := range map[string]string{
 		"a.md":     "shopping list\nbread\n",
 		"sub/b.md": "shopping_list again\n",
@@ -298,8 +261,6 @@ func grepSelfTest() error {
 	fs := &FS{Root: dir, MaxFileSize: 1 << 20}
 	ctx := context.Background()
 
-	// Line mode with context, loose pattern: both spellings, and the context
-	// line that proves "path-line-text" parses as well as "path:line:text".
 	hits, err := fs.Grep(ctx, GrepOptions{Pattern: "shopping list", Loose: true, Context: 1})
 	if err != nil {
 		return fmt.Errorf("line mode: %w", err)
@@ -322,8 +283,6 @@ func grepSelfTest() error {
 		return fmt.Errorf("line mode: -C returned no surrounding lines")
 	}
 
-	// Counting mode: two files with matches, and the file with none must not
-	// appear — grep -r -c lists it as ":0" and the parser drops it.
 	counts, err := fs.Grep(ctx, GrepOptions{Pattern: "shopping", Count: true})
 	if err != nil {
 		return fmt.Errorf("counting mode: %w", err)
@@ -337,15 +296,12 @@ func grepSelfTest() error {
 		}
 	}
 
-	// A pattern that matches nothing is exit 1, which must not read as failure.
 	if _, err := fs.Grep(ctx, GrepOptions{Pattern: "zzz-no-such-text"}); err != nil {
 		return fmt.Errorf("no-match search reported an error: %w", err)
 	}
 	return nil
 }
 
-// asExitError is errors.As with a concrete target, kept local so the import
-// list stays short.
 func asExitError(err error, target **exec.ExitError) bool {
 	for err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

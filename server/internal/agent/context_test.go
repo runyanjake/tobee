@@ -28,7 +28,6 @@ func discordEvent() event.Event {
 	}
 }
 
-// The model has no clock; without a stamped `now` it dates from its training cutoff.
 func TestComposeSystemStampsTheClock(t *testing.T) {
 	fixed := time.Date(2026, 7, 19, 14, 30, 0, 0, time.UTC)
 	b := &ContextBuilder{
@@ -41,7 +40,7 @@ func TestComposeSystemStampsTheClock(t *testing.T) {
 	for _, want := range []string{
 		"now=2026-07-19T14:30:00Z",
 		"Sunday, 19 July 2026 2:30pm UTC",
-		// Without the zone, a user's "4:40pm" has no offset to convert from (D-031).
+
 		"tz=UTC",
 		"connector=discord",
 		"channel=123",
@@ -71,7 +70,6 @@ func TestComposeSystemMarksMissingUser(t *testing.T) {
 	}
 }
 
-// Untrusted server instructions must never reach the system prompt (D-020).
 func TestComposeSystemServers(t *testing.T) {
 	b := &ContextBuilder{Host: fakeHost{
 		pinned: []mcphost.Pinned{{URI: "system://prompt/00-identity.md", Text: "# Identity"}},
@@ -96,7 +94,7 @@ func TestComposeSystemServers(t *testing.T) {
 	if strings.Contains(got, "## system") {
 		t.Fatalf("resource-only server rendered:\n%s", got)
 	}
-	// Stable sections precede the per-turn tag (D-010).
+
 	if strings.Index(got, "<servers>") > strings.Index(got, "<context>") {
 		t.Fatalf("servers block must precede <context>:\n%s", got)
 	}
