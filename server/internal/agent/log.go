@@ -12,7 +12,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/llm"
 )
 
-// decide asks the model for its next tool call and logs only new messages, never the transcript (D-022).
 func decide(ctx context.Context, model llm.Model, conv *Conversation, tools []llm.ToolSpec) (*llm.Decision, error) {
 	logNewMessages(ctx, conv)
 
@@ -50,7 +49,6 @@ func decide(ctx context.Context, model llm.Model, conv *Conversation, tools []ll
 	return d, err
 }
 
-// logNewMessages logs only messages since the last call; the log still reconstructs the full prompt.
 func logNewMessages(ctx context.Context, conv *Conversation) {
 	logger := telemetry.Logger(ctx)
 	if !logger.Enabled(ctx, slog.LevelDebug) {
@@ -89,7 +87,6 @@ func renderToolCalls(calls []llm.ToolCall) string {
 	return strings.Join(parts, "; ")
 }
 
-// oneLine collapses whitespace so text survives as a single log field.
 func oneLine(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {

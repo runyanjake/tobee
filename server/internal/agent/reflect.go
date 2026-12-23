@@ -12,8 +12,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/session"
 )
 
-// lessonsTool is the reflector's only offered tool, so the answer is a
-// schema-constrained choice like every other model call (D-023).
 const lessonsTool = "lessons"
 
 var lessonsSchema = json.RawMessage(`{
@@ -29,10 +27,6 @@ var lessonsSchema = json.RawMessage(`{
   }
 }`)
 
-// Reflector turns a closed session's failures into lessons for the next one
-// (D-034). It is the only model call outside a turn, it runs on a session
-// that actually failed, and it sees only what code recorded — never the
-// model's own earlier chatter.
 type Reflector struct {
 	model  llm.Model
 	states *StateTemplates
@@ -43,15 +37,13 @@ func NewReflector(model llm.Model, states *StateTemplates, save func(string, []s
 	return &Reflector{model: model, states: states, save: save}
 }
 
-// Reflect is best-effort: a failure here must not fail the archive, or the
-// session would be retried and its transcript written twice.
 func (r *Reflector) Reflect(ctx context.Context, sess *session.Session) {
 	if r == nil || sess == nil {
 		return
 	}
 	facts := failureFacts(sess)
 	if facts == "" {
-		return // nothing failed; there is nothing to learn
+		return
 	}
 	directive, err := r.states.RenderPhase("reflect", StateData{})
 	if err != nil {
@@ -93,9 +85,6 @@ func (r *Reflector) Reflect(ctx context.Context, sess *session.Session) {
 		"person", sess.Person, "count", len(out.Lessons), telemetry.Content("lessons", strings.Join(out.Lessons, " | ")))
 }
 
-// failureFacts is the request and the recorded outcome of every turn that went
-// wrong, and nothing else: the reflection is grounded in what code saw, not in
-// what the model said at the time (D-033).
 func failureFacts(sess *session.Session) string {
 	var b strings.Builder
 	for _, ex := range sess.Exchanges {

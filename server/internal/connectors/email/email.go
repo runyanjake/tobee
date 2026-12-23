@@ -1,5 +1,3 @@
-// Package email is the IMAP/SMTP connector. Mail admits third-party text, so
-// both directions are allowlisted in code (D-020).
 package email
 
 import (
@@ -20,13 +18,13 @@ import (
 const Name = "email"
 
 type Config struct {
-	IMAPAddr string // host:port; port 993 dials implicit TLS, anything else STARTTLS
-	SMTPAddr string // host:port; port 465 dials implicit TLS, anything else STARTTLS
+	IMAPAddr string
+	SMTPAddr string
 	Username string
 	Password string
-	From     string   // address tobee sends as
-	Allowed  []string // addresses admitted inbound and allowed outbound
-	Mailbox  string   // IMAP folder to poll; default INBOX
+	From     string
+	Allowed  []string
+	Mailbox  string
 	Interval time.Duration
 }
 
@@ -35,7 +33,7 @@ type Mailbox struct {
 	allowed map[string]bool
 
 	mu       sync.Mutex
-	subjects map[string]string // Message-ID → subject, for reply threading
+	subjects map[string]string
 	polls    int
 	received int
 	sent     int
@@ -73,8 +71,6 @@ func (m *Mailbox) Allowed() []string {
 	return out
 }
 
-// Run retries a failed poll on the next tick instead of restarting the
-// source: mail servers drop idle connections routinely.
 func (m *Mailbox) Run(ctx context.Context, emit ingest.Emit) error {
 	slog.Info("email: polling", "mailbox", m.cfg.Mailbox, "interval", m.cfg.Interval)
 	ticker := time.NewTicker(m.cfg.Interval)
@@ -112,7 +108,6 @@ func (m *Mailbox) pollOnce(emit ingest.Emit) {
 	}
 }
 
-// Send returns the sent Message-ID so a reply to it can resume a parked task.
 func (m *Mailbox) Send(_ context.Context, to event.Address, text string) (string, error) {
 	m.mu.Lock()
 	subject, ok := m.subjects[to.Thread]
@@ -167,7 +162,7 @@ func (m *Mailbox) Server(instructions string) *mcpserver.Server {
 			if err := json.Unmarshal(args, &in); err != nil {
 				return "", fmt.Errorf("invalid args: %w", err)
 			}
-			// The reply to the current sender is sent in code (D-017).
+
 			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == normalize(in.To) {
 				return "", fmt.Errorf("that is the current sender; your reply is delivered automatically, so call reply instead")
 			}

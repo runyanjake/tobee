@@ -16,8 +16,6 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 )
 
-// External servers are configured with MCP_SERVER_<NAME>_* variables (see .env.example);
-// the lowercased <NAME> is the server name and tool namespace.
 const envPrefix = "MCP_SERVER_"
 
 type ServerConfig struct {
@@ -25,7 +23,7 @@ type ServerConfig struct {
 	Command     []string
 	URL         string
 	BearerToken string
-	Env         []string // KEY=VALUE, passed to a stdio server
+	Env         []string
 	Trusted     bool
 	Timeout     time.Duration
 	Subscribe   []string
@@ -34,10 +32,9 @@ type ServerConfig struct {
 
 var suffixes = []string{"_COMMAND", "_URL", "_BEARER_TOKEN", "_TRUSTED", "_TIMEOUT", "_SUBSCRIBE", "_REPLY_TO"}
 
-// LoadServers returns the valid servers even when others fail; failures are joined into err.
 func LoadServers(environ []string) ([]ServerConfig, error) {
-	vals := map[string]map[string]string{} // NAME → suffix → value
-	envs := map[string][]string{}          // NAME → KEY=VALUE
+	vals := map[string]map[string]string{}
+	envs := map[string][]string{}
 	for _, kv := range environ {
 		key, val, ok := strings.Cut(kv, "=")
 		if !ok || !strings.HasPrefix(key, envPrefix) {
@@ -112,7 +109,6 @@ func parseServer(raw string, v map[string]string, env []string) (ServerConfig, e
 		}
 	}
 	if len(c.Subscribe) > 0 {
-		// A notification becomes a task with every tool available; only a trusted server may start one.
 		if !c.Trusted {
 			return c, fmt.Errorf("%s%s_SUBSCRIBE requires _TRUSTED=true", envPrefix, raw)
 		}
@@ -134,7 +130,7 @@ func (c ServerConfig) Transport() mcp.Transport {
 		return t
 	}
 	cmd := exec.Command(c.Command[0], c.Command[1:]...)
-	// Never pass tobee's own environment to a third-party process: it holds tobee's secrets.
+
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, c.Env...)
 	return &mcp.CommandTransport{Command: cmd}
 }

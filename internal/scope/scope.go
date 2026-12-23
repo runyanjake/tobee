@@ -1,5 +1,3 @@
-// Package scope carries the user identity through a turn; MCP servers can't see the
-// turn's context, so it also travels in tools/call `_meta`.
 package scope
 
 import (
@@ -10,15 +8,12 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 )
 
-// MetaKey is sent only to trusted servers (D-020).
 const MetaKey = "tobee/scope"
 
-// Channel and Thread are routing hints only; Key and Dir stay user-only and
-// filesystem-safe. Empty User means no user (e.g. a resource notification).
 type UserScope struct {
 	Connector string `json:"connector"`
 	User      string `json:"user,omitempty"`
-	Person    string `json:"person,omitempty"` // connector-independent owner (D-027)
+	Person    string `json:"person,omitempty"`
 	UserName  string `json:"userName,omitempty"`
 	Channel   string `json:"channel"`
 	Thread    string `json:"thread,omitempty"`
@@ -41,9 +36,6 @@ func (s UserScope) Address() event.Address {
 
 func (s UserScope) HasUser() bool { return s.User != "" }
 
-// Key returns a sanitized "<connector>/<user>" safe for use as a path component.
-// Key is the person's memory key: "jake" for a linked person, or
-// "<connector>/<account>" for an unlinked one, matching the older layout.
 func (s UserScope) Key() string {
 	if !s.HasUser() {
 		return ""
@@ -58,7 +50,6 @@ func (s UserScope) Key() string {
 	return sanitize(conn) + "/" + sanitize(acct)
 }
 
-// Dir is the memory-relative user tree, e.g. "users/discord/12345".
 func (s UserScope) Dir() string {
 	if !s.HasUser() {
 		return ""

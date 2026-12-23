@@ -1,5 +1,3 @@
-// Package ingest supervises event sources, drops duplicates and unadmitted
-// senders, and hands the rest to the task queue (D-016).
 package ingest
 
 import (
@@ -16,11 +14,8 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 )
 
-// Emit is safe to call from any goroutine.
 type Emit func(event.Event)
 
-// Source.Run blocks until ctx is cancelled; an early error return makes the
-// engine restart it with backoff.
 type Source interface {
 	Name() string
 	Run(ctx context.Context, emit Emit) error
@@ -33,23 +28,22 @@ type Sink interface {
 const (
 	minBackoff = time.Second
 	maxBackoff = time.Minute
-	// A source that ran this long before failing gets its backoff reset.
+
 	healthyRun = time.Minute
 )
 
-// dedupSize is small: pollers re-see a message at most a few polls apart.
 const dedupSize = 1024
 
 type Engine struct {
 	sink   Sink
-	people func(connector, account string) string // nil: every account is its own person
+	people func(connector, account string) string
 
 	mu      sync.Mutex
-	ctx     context.Context // nil until Start
+	ctx     context.Context
 	sources map[string]*running
-	allow   map[string]map[string]bool // source → admitted actor IDs; absent = admit all
+	allow   map[string]map[string]bool
 	seen    map[string]bool
-	order   []string // dedup FIFO
+	order   []string
 }
 
 type running struct {
@@ -66,8 +60,6 @@ type running struct {
 	lastAt   time.Time
 }
 
-// SetIdentities sets how an account resolves to its person (a user ID,
-// D-051); call it before Start.
 func (e *Engine) SetIdentities(d func(connector, account string) string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -83,7 +75,6 @@ func New(sink Sink) *Engine {
 	}
 }
 
-// Allow ignores actorless events (timers, notifications); an empty list lifts the restriction.
 func (e *Engine) Allow(source string, actorIDs []string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -153,7 +144,6 @@ func (e *Engine) Wait() {
 	}
 }
 
-// Caller holds e.mu.
 func (e *Engine) launch(r *running) {
 	ctx, cancel := context.WithCancel(e.ctx)
 	r.cancel = cancel
@@ -242,7 +232,6 @@ func (e *Engine) admit(r *running, ev event.Event) {
 		"connector", ev.Origin.Connector, "channel", ev.Origin.Channel, "actor", ev.Actor.ID)
 }
 
-// Caller holds e.mu.
 func (e *Engine) remember(key string) {
 	e.seen[key] = true
 	e.order = append(e.order, key)

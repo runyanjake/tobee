@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// A reminder's confirmation is read by a person, so the fire time must render
-// in the local zone and on the local calendar day (D-031).
 func TestFormatWhen(t *testing.T) {
 	la, err := time.LoadLocation("America/Los_Angeles")
 	if err != nil {
@@ -18,10 +16,9 @@ func TestFormatWhen(t *testing.T) {
 	defer func() { time.Local = old }()
 
 	now := time.Now().In(la)
-	// 6pm local falls on the next UTC day; truncating on UTC midnight would
-	// report it as "tomorrow".
+
 	evening := time.Date(now.Year(), now.Month(), now.Day(), 18, 0, 0, 0, la)
-	zone := evening.Format("MST") // PDT or PST, depending on the date
+	zone := evening.Format("MST")
 
 	tests := []struct {
 		name string
@@ -42,7 +39,6 @@ func TestFormatWhen(t *testing.T) {
 	}
 }
 
-// Beyond tomorrow the day is named, so "Thursday" isn't a guess.
 func TestFormatWhenDistantDateNamesTheDay(t *testing.T) {
 	got := FormatWhen(time.Now().Add(72 * time.Hour))
 	for _, unwanted := range []string{"today", "tomorrow"} {

@@ -4,7 +4,6 @@ import "strings"
 
 const maxMessageLen = 2000
 
-// splitMessage fits Discord's length cap, preferring natural breaks in bestSplit's order.
 func splitMessage(s string) []string {
 	if len(s) <= maxMessageLen {
 		return []string{s}

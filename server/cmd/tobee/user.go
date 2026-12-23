@@ -26,10 +26,9 @@ const userUsage = `usage: tobee user <command>
   delete <login>                            delete a user (their memory folder is kept)
 
 Users normally sign up in the web app. This is the backend's way to change
-any user's data (D-063); the running instance picks up changes on the
+any user's data; the running instance picks up changes on the
 user's next message.`
 
-// userCommand is backend user management from the shell (D-056, D-063).
 func userCommand(args []string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, userUsage)
@@ -147,7 +146,6 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 	return fmt.Errorf("unknown command %q\n\n%s", cmd, userUsage)
 }
 
-// parseWithLogin accepts the login before or after the flags.
 func parseWithLogin(fs *flag.FlagSet, args []string) (string, error) {
 	var login string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

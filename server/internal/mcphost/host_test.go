@@ -12,7 +12,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
 )
 
-// testServer covers every path the agent depends on: output, errors, verbatim, await, scope.
 func testServer() *mcpserver.Server {
 	s := mcpserver.New("probe", "Probe instructions.")
 	s.Add(mcpserver.Tool{Name: "echo", Handler: func(_ context.Context, args json.RawMessage) (string, error) {
@@ -101,8 +100,6 @@ func TestCallResults(t *testing.T) {
 	}
 }
 
-// An untrusted server gets no scope and cannot claim verbatim output or
-// pause the task (D-020).
 func TestUntrustedServerIsSandboxed(t *testing.T) {
 	h := New()
 	t.Cleanup(h.Close)

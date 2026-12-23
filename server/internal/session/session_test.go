@@ -23,7 +23,6 @@ func limits(idle time.Duration) Limits {
 	return Limits{Idle: idle, History: 16 * 1024, Live: 64 * 1024}
 }
 
-// archiveTo collects what was archived, as one transcript per session.
 func archiveTo(got *[][]Exchange) ArchiveFunc {
 	return func(sess *Session, part []Exchange) (string, error) {
 		*got = append(*got, part)
@@ -47,7 +46,7 @@ func TestHistoryAndIdleArchive(t *testing.T) {
 	if got := s.History("someone-else", t0); got != nil {
 		t.Fatalf("another person saw history: %+v", got)
 	}
-	// Idle past the timeout: archived and gone, so a new conversation starts clean.
+
 	if got := s.History("jake", t0.Add(12*time.Minute)); got != nil {
 		t.Fatalf("stale history returned: %+v", got)
 	}
@@ -56,7 +55,6 @@ func TestHistoryAndIdleArchive(t *testing.T) {
 	}
 }
 
-// A restart keeps live sessions; the sweep archives them once idle.
 func TestSessionsSurviveRestart(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := Open(dir, limits(time.Hour), nil)
@@ -84,8 +82,6 @@ func TestHistoryKeepsNewestWithinBudget(t *testing.T) {
 	}
 }
 
-// A session past the Live limit moves its oldest exchanges to the transcript,
-// down to what History shows, and keeps going: one transcript, bounded file.
 func TestLiveSessionArchivesItsOldestExchanges(t *testing.T) {
 	var archived [][]Exchange
 	dir := t.TempDir()
@@ -97,23 +93,20 @@ func TestLiveSessionArchivesItsOldestExchanges(t *testing.T) {
 	if len(archived) != 1 {
 		t.Fatalf("archived %d times, want once", len(archived))
 	}
-	// 6 × 52 bytes passed 300 on the sixth; it trims to under 100: one kept.
+
 	if len(archived[0]) != 5 {
 		t.Fatalf("archived %d exchanges, want 5", len(archived[0]))
 	}
 	if got := s.History("jake", now); len(got) != 2 {
 		t.Fatalf("live history = %d messages, want the newest exchange", len(got))
 	}
-	// The path is kept, so the rest of the conversation joins the same file.
+
 	reopened, _ := Open(dir, Limits{Idle: time.Hour, History: 100, Live: 300}, nil)
 	if sess := reopened.get("jake"); sess == nil || sess.Transcript != "transcript.md" {
 		t.Fatalf("transcript path not saved with the session: %+v", sess)
 	}
 }
 
-// A message arriving while the person's session is being archived waits for
-// the archive, then starts a new session whose file survives (D-060). Before
-// the per-person lock, the archive removed the newer session's file.
 func TestRecordDuringArchiveIsKept(t *testing.T) {
 	dir := t.TempDir()
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -149,7 +142,6 @@ func TestRecordDuringArchiveIsKept(t *testing.T) {
 	}
 }
 
-// A failed archive changes nothing; the next sweep retries the same exchanges.
 func TestFailedArchiveKeepsTheSession(t *testing.T) {
 	fail := true
 	var archived [][]Exchange
@@ -173,8 +165,6 @@ func TestFailedArchiveKeepsTheSession(t *testing.T) {
 	}
 }
 
-// What was archived goes to the consumer from the sweep, never from History,
-// so a turn never waits on reflection (D-060).
 func TestArchivedPartsReachTheConsumerFromTheSweep(t *testing.T) {
 	var got []*Session
 	s, _ := Open(t.TempDir(), limits(time.Minute), func(*Session, []Exchange) (string, error) { return "t.md", nil })
@@ -182,7 +172,7 @@ func TestArchivedPartsReachTheConsumerFromTheSweep(t *testing.T) {
 	t0 := time.Now().Add(-time.Hour)
 	s.Record("jake", exchange(t0, "old", "ok"))
 
-	s.History("jake", time.Now()) // archives inline
+	s.History("jake", time.Now())
 	if len(got) != 0 {
 		t.Fatal("History ran the consumer")
 	}

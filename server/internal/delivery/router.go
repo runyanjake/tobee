@@ -1,5 +1,3 @@
-// Package delivery routes output to an event.Address by connector name. The origin
-// reply is delivered in code, not by a tool, so the model can't skip it (D-017).
 package delivery
 
 import (
@@ -14,7 +12,6 @@ import (
 
 var ErrUnsupported = errors.New("not supported by this connector")
 
-// Send returns the connector's id for the sent message, or "" if it has none.
 type Channel interface {
 	Send(ctx context.Context, to event.Address, text string) (messageID string, err error)
 }
@@ -27,8 +24,6 @@ type Reactor interface {
 	React(ctx context.Context, to event.Address, messageID, emoji string, add bool) error
 }
 
-// Mentioner formats a ping for one of the connector's user IDs. Implemented
-// only where the platform has a mention syntax; email, for instance, does not.
 type Mentioner interface {
 	Mention(userID string) string
 }
@@ -42,7 +37,6 @@ func NewRouter() *Router {
 	return &Router{channels: make(map[string]Channel)}
 }
 
-// Register replaces any previous channel for connector.
 func (r *Router) Register(connector string, c Channel) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -77,7 +71,6 @@ func (r *Router) Send(ctx context.Context, to event.Address, text string) (strin
 	return id, nil
 }
 
-// The agent announces a plan only where it can edit it afterwards.
 func (r *Router) CanEdit(connector string) bool {
 	c, err := r.get(connector)
 	if err != nil {
@@ -111,8 +104,6 @@ func (r *Router) React(ctx context.Context, to event.Address, messageID, emoji s
 	return rc.React(ctx, to, messageID, emoji, add)
 }
 
-// Mention returns the connector's ping for userID, or "" when the connector
-// has no mention syntax or the user isn't known.
 func (r *Router) Mention(connector, userID string) string {
 	if userID == "" {
 		return ""

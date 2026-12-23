@@ -10,8 +10,6 @@ import (
 	"github.com/runyanjake/tobee/internal/users"
 )
 
-// usersFixture is a user store holding one member, jake, whose ID is the
-// person on chat events.
 func usersFixture(t *testing.T) (*users.Service, store.User) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "tobee.db"))
@@ -27,8 +25,6 @@ func usersFixture(t *testing.T) (*users.Service, store.User) {
 	return svc, u
 }
 
-// A settings change made elsewhere (the web app) applies from the user's
-// next message: the turn reads its clock in the user's zone (D-055).
 func TestTurnUsesTheUsersCurrentTimezone(t *testing.T) {
 	svc, u := usersFixture(t)
 	h := newHarness(t)
@@ -55,7 +51,6 @@ func TestTurnUsesTheUsersCurrentTimezone(t *testing.T) {
 	}
 }
 
-// A disabled user's message is dropped before the model sees it.
 func TestDisabledUserIsNotAnswered(t *testing.T) {
 	svc, u := usersFixture(t)
 	if err := svc.SetStatus(context.Background(), u.ID, store.StatusDisabled); err != nil {

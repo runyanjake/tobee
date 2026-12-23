@@ -1,5 +1,3 @@
-// Package scheduler runs model-created jobs as an ingest source; a fire routes
-// back to the channel and user that created the job.
 package scheduler
 
 import (
@@ -20,14 +18,12 @@ import (
 
 const firedJobRingSize = 32
 
-// JobManager runs recurring jobs on robfig cron and one-shots on AfterFunc;
-// fires arrive on their own goroutines, so mu guards all mutable state.
 type JobManager struct {
 	store *JobStore
 	cron  *cron.Cron
 
 	mu      sync.Mutex
-	emit    ingest.Emit // nil while the source is not running
+	emit    ingest.Emit
 	entries map[string]canceler
 	jobs    map[string]Job
 	recent  []firedJobEvent
@@ -58,7 +54,6 @@ type timerEntry struct {
 
 func (e timerEntry) cancel() { e.t.Stop() }
 
-// cronParser takes 5-field syntax plus @-shortcuts; seconds are deliberately off.
 var cronParser = cron.NewParser(
 	cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
 )
@@ -75,7 +70,6 @@ func NewJobManager(store *JobStore) *JobManager {
 
 func (m *JobManager) Name() string { return "schedule" }
 
-// Load is idempotent. Missed one-shots are deleted, not fired (D-009).
 func (m *JobManager) Load() error {
 	m.mu.Lock()
 	if m.loaded {
@@ -107,7 +101,6 @@ func (m *JobManager) Load() error {
 	return nil
 }
 
-// Run: a one-shot that comes due while the source is stopped is logged and skipped.
 func (m *JobManager) Run(ctx context.Context, emit ingest.Emit) error {
 	if err := m.Load(); err != nil {
 		return err
@@ -151,8 +144,6 @@ func (m *JobManager) Create(j Job) (Job, error) {
 	return j, nil
 }
 
-// JobPatch is the set of fields an update may change. A nil field is left
-// alone, so moving a reminder's time doesn't require restating its text.
 type JobPatch struct {
 	At     *time.Time
 	Cron   *string
@@ -160,9 +151,6 @@ type JobPatch struct {
 	Name   *string
 }
 
-// Update edits a pending job in place, keeping its id so the reminder the user
-// already knows about stays the same reminder. Without this the model answers
-// "change it to 1pm" with a second Create, leaving both to fire (D-045).
 func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	m.mu.Lock()
 	j, ok := m.jobs[id]
@@ -171,8 +159,6 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 		return Job{}, fmt.Errorf("jobs: no reminder with id %q", id)
 	}
 
-	// Patch a copy and validate it before the live timer is touched: a bad
-	// change must leave the existing reminder running rather than drop it.
 	next := j
 	if p.Prompt != nil {
 		next.Prompt = strings.TrimSpace(*p.Prompt)
@@ -180,7 +166,7 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	if p.Name != nil {
 		next.Name = strings.TrimSpace(*p.Name)
 	}
-	// "at" and "cron" are mutually exclusive, so setting one clears the other.
+
 	if p.At != nil {
 		next.At, next.Cron = *p.At, ""
 	}
@@ -193,7 +179,7 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	if err := m.store.Save(next); err != nil {
 		return Job{}, err
 	}
-	// schedule replaces the existing entry and rewrites m.jobs under the lock.
+
 	if err := m.schedule(next); err != nil {
 		return Job{}, err
 	}
@@ -202,7 +188,6 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	return next, nil
 }
 
-// Cancel of an unknown id is not an error: it may have raced a one-shot's self-cleanup.
 func (m *JobManager) Cancel(id string) error {
 	m.mu.Lock()
 	e, ok := m.entries[id]
@@ -231,9 +216,6 @@ func (m *JobManager) List() []Job {
 	return out
 }
 
-// ForUser is the pending jobs one account created, soonest first. The pinned
-// reminder block is built from this, so the agent always knows what is
-// outstanding without spending a call on it (D-041).
 func (m *JobManager) ForUser(user string) []Job {
 	if user == "" {
 		return nil
@@ -257,7 +239,6 @@ func (m *JobManager) ForUser(user string) []Job {
 	return out
 }
 
-// schedule does not persist; the caller does.
 func (m *JobManager) schedule(j Job) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -285,19 +266,16 @@ func (m *JobManager) schedule(j Job) error {
 	return nil
 }
 
-// fire logs errors: the timer callback has nowhere to return them.
 func (m *JobManager) fire(id string) {
 	m.mu.Lock()
 	j, ok := m.jobs[id]
 	emit := m.emit
 	m.mu.Unlock()
 	if !ok {
-		// Cancelled, but a stale timer raced in.
 		return
 	}
 
 	if emit == nil {
-		// The job stays on disk; the next Load applies the misfire policy.
 		slog.Warn("jobs: fired while the schedule source is stopped; skipped", "id", j.ID)
 		return
 	}
@@ -337,9 +315,6 @@ func (m *JobManager) fire(id string) {
 	}
 }
 
-// formatPrompt frames a fire as the note tobee left itself, now due. The old
-// "[scheduled fire: …]" wording read as a status line, and the model answered
-// by describing the schedule instead of saying the thing (D-035).
 func formatPrompt(j Job) string {
 	label := j.Name
 	if label == "" {
@@ -390,7 +365,6 @@ func (m *JobManager) snapshotJobs() []Job {
 	return m.List()
 }
 
-// nextFire returns the zero time once the job is no longer scheduled.
 func (m *JobManager) nextFire(j Job) time.Time {
 	if !j.IsRecurring() {
 		return j.At

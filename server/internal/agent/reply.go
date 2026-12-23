@@ -36,17 +36,13 @@ type replyArgs struct {
 	Artifacts []replyArtifact `json:"artifacts"`
 }
 
-// renderReply writes spoken, then each artifact fenced, then verbatim tool
-// output (D-014), one line per action taken (D-029), and finally what didn't
-// work (D-033) — everything after the artifacts by code, so what the user
-// reads about the world matches what happened.
 func renderReply(args replyArgs, verbatim []VerbatimBlock, actions []Action, problems []Problem) string {
 	var sb strings.Builder
 	spoken := strings.TrimSpace(args.Spoken)
 	if spoken != "" && !subsumedByVerbatim(spoken, verbatim) {
 		sb.WriteString(spoken)
 	} else {
-		spoken = "" // dropped, so there is nothing for a block to duplicate
+		spoken = ""
 	}
 	for _, a := range args.Artifacts {
 		body := strings.TrimRight(a.Body, "\n")
@@ -98,11 +94,6 @@ func renderReply(args replyArgs, verbatim []VerbatimBlock, actions []Action, pro
 	return sb.String()
 }
 
-// alreadyShown reports whether a block repeats something the reply already
-// carries. "What is in my shopping list?" was answered with the list in
-// `spoken` and the same list again in `artifacts`, so the user read it twice:
-// two fields of one schema can hold the same content, and rendering both
-// faithfully renders the duplicate (D-046).
 func alreadyShown(body, spoken string, verbatim []VerbatimBlock) bool {
 	want := normalizeSpoken(body)
 	if want == "" {
@@ -114,12 +105,6 @@ func alreadyShown(body, spoken string, verbatim []VerbatimBlock) bool {
 	return subsumedByVerbatim(body, verbatim)
 }
 
-// subsumedByVerbatim reports whether the spoken line says nothing the verbatim
-// block is about to say anyway. Verbatim output is appended to the reply by
-// code (D-014), and the model — having just read that output as a tool result
-// — answers by quoting a line out of it, so the user reads the same sentence
-// twice. The harness already asks it not to and it does anyway; a prompt
-// instruction is not a guard (D-033), so drop the duplicate here (D-044).
 func subsumedByVerbatim(spoken string, verbatim []VerbatimBlock) bool {
 	want := normalizeSpoken(spoken)
 	if want == "" {
@@ -133,18 +118,10 @@ func subsumedByVerbatim(spoken string, verbatim []VerbatimBlock) bool {
 	return false
 }
 
-// normalizeSpoken lowercases and collapses whitespace, so wording that differs
-// only in spacing or case still counts as the same sentence. Deliberately not
-// fuzzier than that: dropping a line the user needed is worse than repeating one.
 func normalizeSpoken(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
-// renderProblems is the code-written account of a turn that didn't work: the
-// model's own words can't be trusted to carry it, as a turn that spent every
-// step repeating one read still reported "no reminders to clear" (D-033).
-// Each Detail is already a first-person sentence, written where the fact is
-// known, so this only has to frame them (D-035).
 func renderProblems(problems []Problem) string {
 	if len(problems) == 0 {
 		return ""

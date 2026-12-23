@@ -71,7 +71,7 @@ func TestParseSince(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseSince(%s): %v", tc.args, err)
 			}
-			// parseSince reads the clock internally; allow drift.
+
 			if diff := got.Sub(tc.want); diff > time.Second || diff < -time.Second {
 				t.Fatalf("parseSince(%s) = %v, want ~%v", tc.args, got, tc.want)
 			}
@@ -83,11 +83,6 @@ func TestParseSince(t *testing.T) {
 	}
 }
 
-// A verbatim result is appended to the reply whether or not the reply is about
-// it, so a stray status_summary call put "I've handled 3 messages on Discord"
-// at the end of answers about shopping lists. The summary now informs the model
-// instead of rendering itself; the report, which a person asks for explicitly
-// and which must stay exact, is still verbatim (D-014, D-046).
 func TestOnlyTheReportRendersItself(t *testing.T) {
 	h := mcphost.New()
 	t.Cleanup(h.Close)

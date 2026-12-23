@@ -57,28 +57,22 @@ func main() {
 	dataDir := envOr("DATA_DIR", "data")
 	promptsDir := envOr("PROMPTS_DIR", "prompts")
 
-	// --- Model (D-021, D-023) ----------------------------------------------
 	model := newModel(envOr("LLM_PROVIDER", "openai"))
 
-	// --- Storage ------------------------------------------------------------
 	memFS, err := sandboxfs.NewFS(dataDir+"/memory", 64*1024)
 	if err != nil {
 		fatal("memory: init failed", err)
 	}
-	// Search is real grep, run inside the sandbox (D-043). It has to exist at
-	// boot: a missing binary would otherwise surface as a failed tool call
-	// mid-turn, and BusyBox grep is close enough to fool a version check only.
+
 	sandboxfs.GrepBin = envOr("GREP_BIN", "grep")
 	if err := sandboxfs.CheckGrep(); err != nil {
 		fatal("memory: grep unavailable", err)
 	}
 	areas, err := workspace.LoadAreas(os.Environ(), int64(mustInt("WORKSPACE_MAX_FILE_SIZE", 262144)))
 	if err != nil {
-		// Orphan _DESC/_READONLY entries are non-fatal; the registry is still usable.
 		slog.Warn("workspace: load issues", "err", err)
 	}
 
-	// --- Core plumbing ------------------------------------------------------
 	abilityReg := abilities.NewRegistry()
 	out := delivery.NewRouter()
 	queue, err := taskqueue.Open(dataDir+"/tasks", 256)
@@ -92,7 +86,6 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// --- Users (D-051, D-056) ----------------------------------------------
 	db, err := store.Open(dbPath(dataDir))
 	if err != nil {
 		fatal("store: open failed", err)
@@ -103,7 +96,7 @@ func main() {
 	if err != nil {
 		fatal("identity: config", err)
 	}
-	// Opened before the session store, so imported sessions load under their user.
+
 	if err := userimport.Import(ctx, userSvc, people, dataDir+"/sessions"); err != nil {
 		slog.Error("users: identity import incomplete", "err", err)
 	}
@@ -120,7 +113,6 @@ func main() {
 	}
 	instructions := func(name string) string { return readServerPrompt(promptsDir, name) }
 
-	// --- Connectors: input source + reply channel + MCP server ------------
 	if token := os.Getenv("DISCORD_TOKEN"); token != "" {
 		bot, err := discord.New(discord.Config{Token: token, ChannelID: os.Getenv("DISCORD_CHANNEL_ID")})
 		if err != nil {
@@ -156,7 +148,6 @@ func main() {
 		fatal("no connectors configured", fmt.Errorf("set DISCORD_TOKEN or EMAIL_IMAP_ADDR"))
 	}
 
-	// --- Scheduled jobs: an input source with its own MCP server ----------
 	jobStore, err := scheduler.NewJobStore(dataDir + "/scheduler/jobs")
 	if err != nil {
 		fatal("jobs: store init failed", err)
@@ -165,7 +156,6 @@ func main() {
 	mustRegister(engine, jobs)
 	abilityReg.Register(jobs.Reporter())
 
-	// --- Built-in MCP servers ---------------------------------------------
 	connect(memoryserver.New(instructions("memory"), memFS))
 	connect(statusserver.New(instructions("status"), abilityReg))
 	connect(remindersserver.New(instructions("reminders"), jobs))
@@ -180,13 +170,11 @@ func main() {
 		connect(workspaceserver.New(instructions("workspace"), areas))
 	}
 
-	// --- External MCP servers ---------------------------------------------
 	servers, err := mcphost.LoadServers(os.Environ())
 	if err != nil {
 		slog.Warn("mcphost: config issues", "err", err)
 	}
 	for _, sc := range servers {
-		// A third-party server being down is not a reason to stay down.
 		if err := host.Connect(ctx, sc.Name, sc.Transport(), sc.Options()); err != nil {
 			slog.Error("mcphost: external server unavailable; continuing without it",
 				"server", sc.Name, "err", err)
@@ -198,8 +186,6 @@ func main() {
 	}
 	slog.Info("mcphost: catalog ready", "tools", len(host.ToolNames()))
 
-	// --- Prompts ------------------------------------------------------------
-	// One system prompt for every turn (D-013); server sections come from instructions (D-015).
 	pinned, err := host.Pinned(ctx)
 	if err != nil {
 		slog.Error("prompts: pinned resources unreadable", "err", err)
@@ -210,16 +196,13 @@ func main() {
 	}
 	logPromptsLoaded(promptsDir, pinned, states.Names())
 
-	// --- Sessions ------------------------------------------------------------
-	// Opened after the prompts: closing a session can draw lessons from it,
-	// which needs the reflect template (D-034).
 	var reflector *agent.Reflector
 	if envBool("AGENT_REFLECT", true) {
 		reflector = agent.NewReflector(model, states, func(person string, lessons []string) error {
 			return memoryserver.AppendLessons(memFS, person, lessons, time.Now())
 		})
 	}
-	// Every byte budget comes from the model's context window (D-060).
+
 	window := llm.Window{
 		ContextTokens: mustInt("LLM_CONTEXT_TOKENS", 12288),
 		MaxTokens:     mustInt("LLM_MAX_TOKENS", 2048),
@@ -234,20 +217,17 @@ func main() {
 	if err != nil {
 		fatal("session: open failed", err)
 	}
-	// Reflection calls the model, so it runs from the session sweep, after
-	// archiving and outside every lock; a turn never waits on it (D-060).
+
 	sessions.OnArchived(reflector.Reflect)
 	slog.Info("session: limits", "context_tokens", window.ContextTokens,
 		"history_bytes", window.HistoryBytes(), "live_bytes", window.PromptBytes())
 
-	// --- Agent ----------------------------------------------------------------
 	ctxb := &agent.ContextBuilder{Host: host}
 	strategy := newStrategy(envOr("AGENT_STRATEGY", "react"), model, host, states, out, window)
 	runtime := agent.NewRuntime(queue, ctxb, out, strategy, agent.Config{
 		TurnBudget: mustDuration("AGENT_TURN_BUDGET", 2*time.Minute),
 	}).WithSessions(sessions).WithUsers(directory)
 
-	// --- Lifecycle ------------------------------------------------------------
 	engine.Start(ctx)
 	runtime.Start(ctx)
 	go sessions.Run(ctx, 30*time.Second)
@@ -264,7 +244,6 @@ func main() {
 	host.Close()
 }
 
-// newModel builds the LLM_PROVIDER backend; wire quirks stay inside it (D-023).
 func newModel(name string) llm.Model {
 	switch name {
 	case "openai":
@@ -286,7 +265,6 @@ func newModel(name string) llm.Model {
 	}
 }
 
-// newStrategy builds the reasoning strategy named by AGENT_STRATEGY (D-019).
 func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent.StateTemplates, out *delivery.Router, window llm.Window) agent.Strategy {
 	switch name {
 	case "react":
@@ -297,7 +275,6 @@ func newStrategy(name string, model llm.Model, host *mcphost.Host, states *agent
 	}
 }
 
-// dbPath is the user database (D-052): DB_PATH, or tobee.db in the data dir.
 func dbPath(dataDir string) string {
 	return envOr("DB_PATH", filepath.Join(dataDir, "tobee.db"))
 }
@@ -313,7 +290,6 @@ func fatal(msg string, err error) {
 	os.Exit(1)
 }
 
-// setupLogging applies LOG_FORMAT, LOG_LEVEL, and LOG_CONTENT_LIMIT (D-022).
 func setupLogging() {
 	raw := strings.TrimSpace(os.Getenv("LOG_LEVEL"))
 	level, levelErr := parseLogLevel(raw)
@@ -338,10 +314,6 @@ func setupLogging() {
 	telemetry.SetContentLimit(mustInt("LOG_CONTENT_LIMIT", 4000))
 }
 
-// setupTimezone pins time.Local from TZ. The container has no zone of its
-// own, so without this every wall-clock time the model reads in <context>
-// and writes into a reminder is UTC, and "4:40pm" needs an offset it was
-// never given.
 func setupTimezone() {
 	name := strings.TrimSpace(os.Getenv("TZ"))
 	if name == "" {
@@ -388,7 +360,6 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// envBool accepts the same spellings as the workspace read-only flag.
 func envBool(key string, fallback bool) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
 	case "":
@@ -446,7 +417,6 @@ func splitList(s string) []string {
 	return out
 }
 
-// readServerPrompt loads prompts/servers/<name>.md; a missing file just means no guidance.
 func readServerPrompt(dir, name string) string {
 	path := filepath.Join(dir, "servers", name+".md")
 	body, err := os.ReadFile(path)
@@ -457,8 +427,6 @@ func readServerPrompt(dir, name string) string {
 	return strings.TrimSpace(string(body))
 }
 
-// logPromptsLoaded errors loudly on empty prompts: an unmounted prompts dir
-// otherwise looks healthy while the LLM runs with no instructions.
 func logPromptsLoaded(dir string, pinned []mcphost.Pinned, stateNames []string) {
 	chars := 0
 	for _, p := range pinned {

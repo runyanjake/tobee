@@ -11,7 +11,7 @@ import (
 	"github.com/runyanjake/tobee/internal/store"
 )
 
-func init() { Iterations = 1000 } // the real work factor makes tests slow
+func init() { Iterations = 1000 }
 
 func newService(t *testing.T) *Service {
 	t.Helper()
@@ -72,7 +72,6 @@ func TestSignUpNeedsAGoodPasswordAndAFreeLogin(t *testing.T) {
 	}
 }
 
-// Users are silos: one user's update, unlink or delete never reaches another.
 func TestUsersOnlyTouchTheirOwnRows(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
@@ -159,7 +158,7 @@ func TestLinkMergesTheAccountsOldFolder(t *testing.T) {
 	if got, _ := s.Memory.Read("users/" + u.ID + "/notes.md"); got != "old notes" {
 		t.Fatalf("notes not merged: %q", got)
 	}
-	// A clash is left where it was, never overwritten.
+
 	if got, _ := s.Memory.Read("users/" + u.ID + "/INDEX.md"); got != "new index" {
 		t.Fatalf("index overwritten: %q", got)
 	}
@@ -192,7 +191,7 @@ func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	if !ok || got.Timezone != "America/Los_Angeles" {
 		t.Fatalf("Current() = %+v, %v", got, ok)
 	}
-	// An edit made elsewhere (the web app) shows up on the next input.
+
 	set := got.Settings
 	set.Timezone = "Asia/Tokyo"
 	if _, err := s.Update(ctx, u.ID, got.Version, set); err != nil {
@@ -205,7 +204,7 @@ func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	if loc := Location(got, time.UTC); loc.String() != "Asia/Tokyo" {
 		t.Fatalf("Location() = %v", loc)
 	}
-	// A deleted user stops being a user.
+
 	if err := s.Delete(ctx, u.ID); err != nil {
 		t.Fatal(err)
 	}

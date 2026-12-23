@@ -18,7 +18,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/taskqueue"
 )
 
-// Progress reactions on the inbound message; a successful turn clears them.
 const (
 	reactReceived  = "✅"
 	reactPlanning  = "🧠"
@@ -26,19 +25,17 @@ const (
 	reactFailed    = "❌"
 )
 
-// Config holds turn-level limits; the step cap lives on the strategy (Loop).
 type Config struct {
-	TurnBudget time.Duration // wall-clock cap per turn
+	TurnBudget time.Duration
 }
 
-// Runtime runs one task at a time (D-003); only parked questions persist across tasks.
 type Runtime struct {
 	queue    *taskqueue.Queue
 	ctxb     *ContextBuilder
 	out      *delivery.Router
 	strategy Strategy
-	sessions *session.Store   // nil: no history between turns
-	users    *users.Directory // nil: no per-user settings
+	sessions *session.Store
+	users    *users.Directory
 	cfg      Config
 }
 
@@ -49,13 +46,11 @@ func NewRuntime(queue *taskqueue.Queue, ctxb *ContextBuilder, out *delivery.Rout
 	return &Runtime{queue: queue, ctxb: ctxb, out: out, strategy: strategy, cfg: cfg}
 }
 
-// WithSessions gives each person's turns the recent conversation (D-028).
 func (r *Runtime) WithSessions(s *session.Store) *Runtime {
 	r.sessions = s
 	return r
 }
 
-// WithUsers checks each turn's user and applies their settings (D-055).
 func (r *Runtime) WithUsers(d *users.Directory) *Runtime {
 	r.users = d
 	return r
@@ -81,7 +76,7 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 
 	ev := task.Event
 	ctx = scope.With(ctx, scope.FromEvent(ev))
-	// Every record from here to turn end carries the task ID (D-022).
+
 	ctx = telemetry.With(ctx, "task", task.ID)
 	log := telemetry.Logger(ctx)
 
@@ -125,16 +120,13 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 	r.queue.Done(task)
 }
 
-// admit is the per-input user check: it refreshes the user's settings if
-// they changed since last read (one version read otherwise) and refuses a
-// disabled user. It returns the zone the turn's times are read in.
 func (r *Runtime) admit(ctx context.Context, ev event.Event) (*time.Location, bool) {
 	if r.users == nil {
 		return nil, true
 	}
 	u, ok := r.users.Current(ctx, ev.Actor.Person)
 	if !ok {
-		return nil, true // an unlinked account: instance defaults
+		return nil, true
 	}
 	if u.Status != store.StatusActive {
 		telemetry.Logger(ctx).Warn("authz: denied", "user", u.ID, "reason", "disabled")
@@ -150,13 +142,6 @@ func (r *Runtime) history(ev event.Event) []llm.Message {
 	return r.sessions.History(ev.Actor.Person, time.Now())
 }
 
-// record saves the finished exchange to the person's session. The strategy
-// leaves its closing call out of the record, and the text the user actually
-// received goes in its place, so history holds what was delivered, not what
-// the model drafted (D-028). A turn that sent nothing records code's own
-// account of what it did and what failed instead: that is all a later turn
-// needs to know about it (D-060). A parked turn is recorded when its task
-// finishes, with the question and answer inline.
 func (r *Runtime) record(t *Turn) {
 	if r.sessions == nil {
 		return
@@ -176,12 +161,8 @@ func (r *Runtime) record(t *Turn) {
 	})
 }
 
-// noReply stands in for the reply of a turn that sent nothing.
 const noReply = "(no reply was sent)"
 
-// outcome is the turn's own account of what it tried and what failed, written
-// from the records code kept, never from the model's words (D-033). The
-// session carries it into later turns and into the archived transcript.
 func outcome(t *Turn) *session.Outcome {
 	o := &session.Outcome{Status: "replied", Steps: t.Steps}
 	if t.Await != nil {
@@ -204,15 +185,11 @@ func outcome(t *Turn) *session.Outcome {
 		o.Problems = append(o.Problems, line)
 	}
 	if !o.Notable() {
-		return nil // a clean turn's messages already say everything
+		return nil
 	}
 	return o
 }
 
-// addressUser pings the person when the reply arrives out of the blue. A
-// reminder lands minutes or hours after they last wrote, so it has to get
-// their attention; an answer to something they just asked does not (D-036).
-// Connectors with no mention syntax are left alone.
 func (r *Runtime) addressUser(t *Turn) {
 	if t.Reply == "" || t.Event.Kind != event.KindTimer {
 		return
@@ -222,7 +199,6 @@ func (r *Runtime) addressUser(t *Turn) {
 	}
 }
 
-// park logs the already-sent question as the turn's output so every turn ends with one output record.
 func (r *Runtime) park(t *Turn) {
 	telemetry.Log(t.Ctx, slog.LevelInfo, telemetry.Output, "agent: output",
 		"kind", "question", "connector", t.Event.Origin.Connector, "channel", t.Event.Origin.Channel,
@@ -235,7 +211,6 @@ func (r *Runtime) park(t *Turn) {
 	telemetry.Logger(t.Ctx).Info("agent: turn parked awaiting user", "keys", len(t.Await.Keys))
 }
 
-// deliver is best-effort: a failure must not block future turns.
 func (r *Runtime) deliver(t *Turn) {
 	ev := t.Event
 	log := telemetry.Logger(t.Ctx)
@@ -250,7 +225,6 @@ func (r *Runtime) deliver(t *Turn) {
 		}
 	}
 
-	// ❌ is applied only here: phases have already exhausted their own retries.
 	if t.Reply == "" {
 		t.React(reactFailed)
 	} else {

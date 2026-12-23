@@ -9,8 +9,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/mcphost"
 )
 
-// Filename order is the system prompt's order (D-006), and edits apply
-// on the next read without a restart.
 func TestPinsPromptFilesInOrder(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "01-voice.md"), []byte("voice\n"), 0o644)

@@ -29,7 +29,6 @@ func next(t *testing.T, q *Queue) *Task {
 	return task
 }
 
-// Tasks survive a restart until Done.
 func TestQueuePersistsUntilDone(t *testing.T) {
 	dir := t.TempDir()
 	q, err := Open(dir, 10)
@@ -50,13 +49,12 @@ func TestQueuePersistsUntilDone(t *testing.T) {
 	}
 }
 
-// A task that keeps crashing the process is dropped, not replayed forever.
 func TestQueueDropsPoisonTask(t *testing.T) {
 	dir := t.TempDir()
 	q, _ := Open(dir, 10)
 	_ = q.Enqueue(msg("1", "u", "poison", ""))
 	for i := 0; i < maxAttempts; i++ {
-		next(t, q) // dequeued, never Done: simulates a crash mid-turn
+		next(t, q)
 		q, _ = Open(dir, 10)
 	}
 	if pending, _ := q.Stats(); pending != 0 {
@@ -75,13 +73,11 @@ func TestParkAndResume(t *testing.T) {
 		t.Fatalf("Park: %v", err)
 	}
 
-	// Someone else talking in the channel does not resume it.
 	_ = q.Enqueue(msg("2", "other", "hello", ""))
 	if got := next(t, q); got.Resume != nil {
 		t.Fatal("another user's message resumed the task")
 	}
 
-	// The answer, as a reply to the question, does.
 	_ = q.Enqueue(msg("3", "u", "notes.md", "q-msg"))
 	got := next(t, q)
 	if got.Resume == nil {

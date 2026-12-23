@@ -1,5 +1,3 @@
-// Package reminders is the built-in "reminders" MCP server for model-created timers and
-// recurring jobs; a fired job replies to the channel and user that created it.
 package reminders
 
 import (
@@ -16,8 +14,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/scheduler"
 )
 
-// The pinned block changes whenever a reminder is set or fires, so it sits
-// below the memory blocks and well below the static prompt (D-010).
 const (
 	pendingURI      = "schedule://pending"
 	pendingPriority = 0.4
@@ -27,9 +23,6 @@ const (
 func New(instructions string, m *scheduler.JobManager) *mcpserver.Server {
 	srv := mcpserver.New("reminders", instructions)
 
-	// What is outstanding is context, not something to spend a call
-	// discovering. Derived from the job store on every read, so there is no
-	// second copy to keep in step (D-041).
 	srv.AddResource(mcpserver.Resource{
 		URI:         pendingURI,
 		Name:        "pending",
@@ -144,10 +137,6 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 			j.At = t
 		}
 
-		// A second reminder for something already scheduled is nearly always an
-		// edit the model expressed as a create, which leaves both to fire.
-		// Refuse it here and name the id, the way a duplicate memory write is
-		// refused (D-036, D-045).
 		if s.User != "" {
 			if clash, ok := duplicatePending(m.ForUser(s.User), j.Prompt); ok {
 				when := clash.Cron
@@ -163,8 +152,7 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 		if err != nil {
 			return "", err
 		}
-		// This line is what the user sees under the reply (D-029), so it says
-		// the fire time the way a clock does, in the local zone.
+
 		if created.IsRecurring() {
 			return fmt.Sprintf("scheduled %s (cron %s)", created.ID, created.Cron), nil
 		}
@@ -175,8 +163,6 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 
 func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 	return func(_ context.Context, args json.RawMessage) (string, error) {
-		// Pointers, so "not passed" is distinguishable from "set to empty":
-		// moving a time must not blank the prompt.
 		var in struct {
 			ID     string  `json:"id"`
 			At     *string `json:"at"`
@@ -230,15 +216,8 @@ func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 	}
 }
 
-// minDuplicatePrompt keeps the containment test off very short prompts, where
-// one reminder's words sit inside an unrelated one by coincidence.
 const minDuplicatePrompt = 10
 
-// duplicatePending finds a pending job that is plainly the same reminder. The
-// test is deliberately narrow — equal once case, punctuation and spacing are
-// ignored, or one wholly contained in the other — because refusing a genuinely
-// new reminder costs more than letting a near-duplicate through. A refusal is
-// per argument set, so a reworded prompt still goes through (D-045).
 func duplicatePending(pending []scheduler.Job, prompt string) (scheduler.Job, bool) {
 	want := normalizePrompt(prompt)
 	if len(want) < minDuplicatePrompt {
@@ -256,8 +235,6 @@ func duplicatePending(pending []scheduler.Job, prompt string) (scheduler.Job, bo
 	return scheduler.Job{}, false
 }
 
-// normalizePrompt reduces a reminder to its words: lowercase, letters and
-// digits only, single-spaced.
 func normalizePrompt(s string) string {
 	var b strings.Builder
 	gap := false
@@ -316,7 +293,6 @@ func listHandler(m *scheduler.JobManager) mcpserver.Handler {
 	}
 }
 
-// parseAt accepts RFC3339 or "in <duration>" (e.g. "in 10m").
 func parseAt(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if rest, ok := strings.CutPrefix(s, "in "); ok {
@@ -333,8 +309,6 @@ func parseAt(s string) (time.Time, error) {
 	return t, nil
 }
 
-// readPending renders the user's outstanding reminders. Never an error: a turn
-// with no user, or a user with nothing scheduled, pins nothing.
 func readPending(m *scheduler.JobManager) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		s, ok := scope.From(ctx)

@@ -11,20 +11,15 @@ import (
 	"text/template"
 )
 
-// StateData is the render context for prompts/state/*.md. Kind is the event's
-// kind, so the one turn directive can say what a timer means without a second
-// phase (D-025, D-035).
 type StateData struct {
 	Kind string
 }
 
-// StateTemplates are parsed at boot; a render failure is a programming error, not bad input.
 type StateTemplates struct {
 	dir   string
 	tmpls map[string]*template.Template
 }
 
-// LoadStateTemplates returns non-nil even for an empty dir; Render errors on unknown names.
 func LoadStateTemplates(dir string) (*StateTemplates, error) {
 	st := &StateTemplates{dir: dir, tmpls: make(map[string]*template.Template)}
 	matches, err := filepath.Glob(filepath.Join(dir, "*.md"))
@@ -78,7 +73,6 @@ func (s *StateTemplates) Render(name string, data StateData) (string, error) {
 	return buf.String(), nil
 }
 
-// RenderPhase wraps a template in <phase>, the boundary between harness directives and user text (D-013).
 func (s *StateTemplates) RenderPhase(name string, data StateData) (string, error) {
 	body, err := s.Render(name, data)
 	if err != nil {

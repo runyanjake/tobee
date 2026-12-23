@@ -42,8 +42,6 @@ func failedSession() *session.Session {
 	}
 }
 
-// A closed session that failed produces lessons for the next one (D-034),
-// drawn only from what code recorded.
 func TestReflectSavesLessonsFromFailures(t *testing.T) {
 	r, fake, saved := reflector(t, call{
 		name: lessonsTool,
@@ -54,7 +52,7 @@ func TestReflectSavesLessonsFromFailures(t *testing.T) {
 	if len(*saved) != 1 || !strings.Contains((*saved)[0], "reminders_cancel") {
 		t.Fatalf("saved = %q", *saved)
 	}
-	// The model is given the recorded facts and nothing else.
+
 	facts := fake.requests[0][0].Content
 	for _, want := range []string{"<failures>", "clear my reminders for today", "reminders_list: called with the same arguments"} {
 		if !strings.Contains(facts, want) {
@@ -66,7 +64,6 @@ func TestReflectSavesLessonsFromFailures(t *testing.T) {
 	}
 }
 
-// Nothing failed, so there is nothing to learn and no call to make.
 func TestReflectSkipsCleanSessions(t *testing.T) {
 	r, fake, saved := reflector(t)
 	r.Reflect(context.Background(), &session.Session{
@@ -81,7 +78,6 @@ func TestReflectSkipsCleanSessions(t *testing.T) {
 	}
 }
 
-// An empty list is a valid answer: not every failure has a general lesson.
 func TestReflectAcceptsNoLessons(t *testing.T) {
 	r, _, saved := reflector(t, call{name: lessonsTool, args: `{"lessons":[]}`})
 	r.Reflect(context.Background(), failedSession())
@@ -90,7 +86,6 @@ func TestReflectAcceptsNoLessons(t *testing.T) {
 	}
 }
 
-// Reflection is best-effort: unusable output is dropped, never written.
 func TestReflectDropsUnusableOutput(t *testing.T) {
 	r, _, saved := reflector(t, call{invalid: true})
 	r.Reflect(context.Background(), failedSession())
@@ -99,7 +94,6 @@ func TestReflectDropsUnusableOutput(t *testing.T) {
 	}
 }
 
-// A nil Reflector is how AGENT_REFLECT=false is wired, so it must be safe.
 func TestReflectDisabledIsSafe(t *testing.T) {
 	var r *Reflector
 	r.Reflect(context.Background(), failedSession())

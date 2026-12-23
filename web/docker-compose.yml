@@ -1,17 +1,3 @@
-# Production deployment of the settings web app, next to the agent
-# (server/docker-compose.ollama.yml or server/docker-compose.llamacpp.yml).
-# Its own project name, so deploying one never tears down the other.
-#
-#   cp web/.env.example web/.env.web   # then edit
-#   docker compose -f web/docker-compose.yml up -d --build
-#
-# The agent's data directory is mounted here too: the web app writes users and
-# settings to data/tobee.db, and the agent re-reads a user's settings on their
-# next message when the settings version has moved (D-055, D-056).
-#
-# Served at https://tobee.whitney.rip through the host's Traefik, which owns
-# the external `traefik` network and terminates TLS (Let's Encrypt). No host
-# port is published: Traefik reaches the container over that network.
 name: tobee-web
 
 networks:
@@ -29,7 +15,6 @@ services:
     networks:
       - traefik
     volumes:
-      # Same host directory as the agent's compose files in server/
       - /pwspool/software/tobee:/app/data
     labels:
       - traefik.enable=true

@@ -15,14 +15,11 @@ func (f fake) Name() string { return f.name }
 
 func (f fake) Render(context.Context, time.Time) (string, string) { return f.full, f.summary }
 
-// status_summary is read by a person and delivered verbatim (D-014), so it
-// speaks as tobee and carries activity only — a silent reporter says nothing
-// rather than reporting its inventory (D-035).
 func TestRenderSummaryJoinsWhatHappened(t *testing.T) {
 	r := NewRegistry()
 	r.Register(fake{name: "discord", summary: "I've handled 2 messages on Discord"})
 	r.Register(fake{name: "mcp", summary: "I've made 5 tool calls since starting up"})
-	r.Register(fake{name: "ingest", summary: ""}) // nothing wrong: stays quiet
+	r.Register(fake{name: "ingest", summary: ""})
 	r.Register(fake{name: "tasks", summary: ""})
 
 	got := r.RenderSummary(context.Background(), time.Time{})
@@ -44,7 +41,6 @@ func TestRenderSummaryIdle(t *testing.T) {
 	}
 }
 
-// status_report stays the operator's view: every reporter appears, even silent ones.
 func TestRenderReportShowsEveryReporter(t *testing.T) {
 	r := NewRegistry()
 	r.Register(fake{name: "mcp", full: "Doing:\n  - memory (trusted): 5 tools\n"})

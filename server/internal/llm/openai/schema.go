@@ -9,8 +9,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/llm"
 )
 
-// decisionSchema admits {"call": {"tool": "<name>", "arguments": {...}}}; the root is
-// an object, not a bare anyOf, because hosted APIs require one.
 func decisionSchema(tools []llm.ToolSpec) (json.RawMessage, error) {
 	branches := make([]any, 0, len(tools))
 	for _, t := range tools {
@@ -40,8 +38,6 @@ func decisionSchema(tools []llm.ToolSpec) (json.RawMessage, error) {
 	})
 }
 
-// sanitizeTool keeps only keywords grammar converters handle: one unsupported
-// keyword from an external server's schema can fail the whole request.
 func sanitizeTool(raw json.RawMessage) (map[string]any, error) {
 	var in map[string]any
 	if len(raw) > 0 {
@@ -56,7 +52,6 @@ func sanitizeTool(raw json.RawMessage) (map[string]any, error) {
 	return out, nil
 }
 
-// Anything not kept, including $ref, relaxes to "any value".
 var keep = map[string]bool{
 	"type": true, "enum": true, "const": true, "required": true,
 	"minItems": true, "maxItems": true, "minLength": true, "maxLength": true,
@@ -106,8 +101,6 @@ func sanitize(s map[string]any) map[string]any {
 	return out
 }
 
-// orderedObject keeps key order: grammar converters emit properties in schema order,
-// and "tool" must precede "arguments" so the model names its choice first.
 type orderedObject []struct {
 	key string
 	val any
@@ -133,7 +126,6 @@ func (o orderedObject) MarshalJSON() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// renderMenu is protocol scaffolding, so it lives in code like the phase nudges.
 func renderMenu(tools []llm.ToolSpec) string {
 	var b strings.Builder
 	b.WriteString("<tools>\nReply with one JSON object that calls exactly one of these tools:\n")
@@ -164,7 +156,6 @@ func renderMenu(tools []llm.ToolSpec) string {
 	return b.String()
 }
 
-// menuGroups orders the menu by what a call does; "" collects uncategorized tools.
 var menuGroups = []struct {
 	category llm.Category
 	heading  string
@@ -185,7 +176,6 @@ func knownCategory(c llm.Category) bool {
 	return false
 }
 
-// argLines renders `name (type, required): description`, required ones first.
 func argLines(schema map[string]any) []string {
 	props, _ := schema["properties"].(map[string]any)
 	if len(props) == 0 {

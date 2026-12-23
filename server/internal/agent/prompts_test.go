@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-// Prompts carry no call syntax and no worked arguments. The rule is old — the
-// local model copied `tool({args})` examples as text instead of making a tool
-// call, so every example was stripped on 2026-09-28 — but it lived only as
-// prose in DESIGN.md, and a prompt rewrite put arguments back. The model then
-// copied the example's literal value: an instruction reading `memory_list
-// name="Shopping List"` produced a real search for "shopping list" in the
-// middle of a conversation about basketball reminders, spending two steps of
-// the turn (D-044). Tool names appear bare; what an argument does is described
-// in words.
 func TestPromptsCarryNoCallSyntaxOrWorkedArguments(t *testing.T) {
 	banned := []struct {
 		what string

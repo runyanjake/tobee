@@ -131,7 +131,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 ### Go style
 
 - Idiomatic Go, formatted with `gofmt`. CI fails on `gofmt -l` output, `go vet` errors, or a failing test.
-- Comments explain *why*. Keep them short. Doc-comment exported symbols whose names aren't self-explanatory.
+- No comments in code, Dockerfiles, compose files or Jenkinsfiles. Names carry the meaning; the reason for a change goes in its commit message, and design rationale goes in `.claude/` (DECISIONS, DESIGN). Only compiler directives (`//go:embed`) stay.
 - Wrap errors at package boundaries: `fmt.Errorf("<context>: %w", err)`.
 - Log with `log/slog` using structured fields. Prefix messages with the subsystem: `"agent: …"`, `"discord: …"`, `"jobs: …"`.
 - Log prefixes for the new layers: `"ingest: …"`, `"taskqueue: …"`, `"mcphost: …"`, `"mcpserver: …"`, `"email: …"`.
@@ -223,7 +223,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 
 ### Documentation
 
-- Decisions are a numbered list in [DECISIONS.md](DECISIONS.md), cited as `D-0xx` in code and docs. A changed decision edits its entry; a new one is appended with the next free ID (listed at the top of that file) and marks what it replaces. A retired entry is deleted only together with every reference to it, and noted in the file's old ID index. Log notable changes in [IMPLEMENTATION.md](IMPLEMENTATION.md).
+- Decisions are a numbered list in [DECISIONS.md](DECISIONS.md), cited as `D-0xx` in docs and commit messages. A changed decision edits its entry; a new one is appended with the next free ID (listed at the top of that file) and marks what it replaces. A retired entry is deleted only together with every reference to it, and noted in the file's old ID index. Log notable changes in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - Routine code changes don't need doc edits. Update docs when shape, contracts, or config change.
 
 ### Working with the user

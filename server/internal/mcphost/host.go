@@ -1,5 +1,3 @@
-// Package mcphost holds one MCP client session per connected server and
-// presents their tools as one <server>_<tool> catalog (D-015); trust is per server (D-020).
 package mcphost
 
 import (
@@ -21,27 +19,26 @@ import (
 
 const defaultTimeout = 30 * time.Second
 
-// An external server can return anything; an unbounded result would blow the context.
 const maxResultBytes = 32 * 1024
 
 type Options struct {
 	Trusted bool
-	Timeout time.Duration // per tools/call; 0 means 30s
+	Timeout time.Duration
 }
 
 type ServerInfo struct {
 	Name         string
 	Trusted      bool
-	Instructions string   // empty for untrusted servers
-	Tools        []string // exposed names, sorted
+	Instructions string
+	Tools        []string
 }
 
 type Result struct {
 	Text    string
 	IsError bool
-	// Set only for trusted servers that marked the output as finished user-facing text (D-014).
+
 	Verbatim bool
-	// Set when a trusted server asks to pause the task until the user answers (D-018).
+
 	Await *mcpserver.Await
 }
 
@@ -51,7 +48,6 @@ type conn struct {
 	session      *mcp.ClientSession
 	instructions string
 
-	// Guarded by Host.mu; refreshed on resources/list_changed.
 	resources []*mcp.Resource
 	templates []*mcp.ResourceTemplate
 }
@@ -66,11 +62,11 @@ type Host struct {
 	client *mcp.Client
 
 	mu       sync.RWMutex
-	conns    map[string]*conn            // server name → connection
-	tools    map[string]toolRef          // exposed name → tool
-	byServer map[string][]string         // server name → exposed names
-	watchers map[string]func(uri string) // server name → resources/updated handler
-	stats    map[string]*callStat        // server name → counters
+	conns    map[string]*conn
+	tools    map[string]toolRef
+	byServer map[string][]string
+	watchers map[string]func(uri string)
+	stats    map[string]*callStat
 }
 
 type callStat struct {
@@ -88,8 +84,6 @@ func New() *Host {
 	}
 	h.client = mcp.NewClient(&mcp.Implementation{Name: "tobee", Version: "1"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
-			// Handlers run on the session's read loop; refreshing inline
-			// would deadlock waiting for our own tools/list response.
 			go h.refreshSession(context.Background(), req.Session)
 		},
 		ResourceListChangedHandler: func(ctx context.Context, req *mcp.ResourceListChangedRequest) {
@@ -103,7 +97,6 @@ func New() *Host {
 	return h
 }
 
-// watch routes a server's resources/updated notifications to f; nil stops routing.
 func (h *Host) watch(server string, f func(uri string)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -114,7 +107,6 @@ func (h *Host) watch(server string, f func(uri string)) {
 	h.watchers[server] = f
 }
 
-// ConnectInProcess connects a built-in server in memory; built-ins are always trusted.
 func (h *Host) ConnectInProcess(ctx context.Context, s *mcpserver.Server) error {
 	clientT, serverT := mcp.NewInMemoryTransports()
 	if _, err := s.MCP().Connect(ctx, serverT, nil); err != nil {
@@ -123,7 +115,6 @@ func (h *Host) ConnectInProcess(ctx context.Context, s *mcpserver.Server) error 
 	return h.connect(ctx, s.Name(), clientT, Options{Trusted: true})
 }
 
-// Connect connects an external server over a CommandTransport or StreamableClientTransport.
 func (h *Host) Connect(ctx context.Context, name string, t mcp.Transport, opts Options) error {
 	return h.connect(ctx, name, t, opts)
 }
@@ -195,7 +186,6 @@ func (h *Host) Close() {
 	}
 }
 
-// Session exposes a server's client session for the resource-subscription source.
 func (h *Host) Session(name string) (*mcp.ClientSession, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -280,8 +270,6 @@ func (h *Host) Tools() []llm.ToolSpec {
 	return out
 }
 
-// NeedsApproval follows MCP's destructiveHint, whose default is true for any
-// tool that isn't read-only: an unannotated third-party tool asks first (D-029).
 func (h *Host) NeedsApproval(name string) bool {
 	h.mu.RLock()
 	ref, ok := h.tools[name]
@@ -296,9 +284,6 @@ func (h *Host) NeedsApproval(name string) bool {
 	return a == nil || a.DestructiveHint == nil || *a.DestructiveHint
 }
 
-// VerbatimTools are the tools whose output code shows the user as-is. Once one
-// has rendered an answer, the loop closes them all: a second rendering is
-// noise, not a second answer (D-042).
 func (h *Host) VerbatimTools() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -312,7 +297,6 @@ func (h *Host) VerbatimTools() []string {
 	return out
 }
 
-// Category returns a catalog tool's category, or "" if unknown.
 func (h *Host) Category(name string) llm.Category {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -323,9 +307,6 @@ func (h *Host) Category(name string) llm.Category {
 	return category(ref.tool.Annotations)
 }
 
-// category follows MCP's annotation defaults: a tool without hints may
-// write and may reach the outside world. Annotations only group tools in the
-// model's menu; nothing is allowed or refused on the strength of them (D-020).
 func category(a *mcp.ToolAnnotations) llm.Category {
 	switch {
 	case a != nil && a.ReadOnlyHint:
@@ -358,8 +339,7 @@ func (h *Host) Servers() []ServerInfo {
 			Trusted: c.opts.Trusted,
 			Tools:   append([]string(nil), h.byServer[name]...),
 		}
-		// Untrusted instructions would be third-party text in the system
-		// prompt — the most privileged place a prompt injection can land.
+
 		if c.opts.Trusted {
 			info.Instructions = c.instructions
 		}
@@ -369,8 +349,6 @@ func (h *Host) Servers() []ServerInfo {
 	return out
 }
 
-// Call runs a tool by its exposed name. Tool failures come back as Result.IsError;
-// err is for calls that never reached a tool (unknown name, transport, timeout).
 func (h *Host) Call(ctx context.Context, name string, args json.RawMessage) (Result, error) {
 	h.mu.RLock()
 	ref, ok := h.tools[name]
@@ -439,7 +417,6 @@ func (h *Host) resourceUpdated(s *mcp.ClientSession, uri string) {
 	}
 	h.mu.RUnlock()
 	if f != nil {
-		// Off the read loop: the watcher calls back into the session to read the resource.
 		go f(uri)
 	}
 }
@@ -460,7 +437,6 @@ func decodeAwait(meta mcp.Meta) *mcpserver.Await {
 	return &a
 }
 
-// Non-text blocks are named rather than dropped so the model knows they existed.
 func renderContent(blocks []mcp.Content) string {
 	parts := make([]string, 0, len(blocks))
 	for _, b := range blocks {
@@ -491,7 +467,6 @@ func truncate(s string) string {
 	return s[:maxResultBytes] + fmt.Sprintf("\n[truncated: %d of %d bytes shown]", maxResultBytes, len(s))
 }
 
-// Hosted backends enforce the OpenAI function-name pattern ^[a-zA-Z0-9_-]{1,64}$.
 func exposedName(server, tool string) string {
 	n := server + "_" + sanitize(tool)
 	if len(n) > 64 {

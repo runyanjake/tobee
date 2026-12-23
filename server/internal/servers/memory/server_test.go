@@ -32,7 +32,7 @@ func setup(t *testing.T) (*mcphost.Host, *sandboxfs.FS, context.Context) {
 	if err := h.ConnectInProcess(context.Background(), New("", fs)); err != nil {
 		t.Fatal(err)
 	}
-	// resources_read is the single read path (D-024), so range reads go through it.
+
 	if err := h.ConnectInProcess(context.Background(), resourcesserver.New("", h)); err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +53,6 @@ func TestReadResourcesByScope(t *testing.T) {
 	}
 }
 
-// Nothing addressable from one user's turn may reach another user's tree
-// (D-007). sandboxfs alone only confines paths to the whole memory root.
 func TestScopeCannotBeEscaped(t *testing.T) {
 	h, fs, ctx := setup(t)
 
@@ -99,7 +97,6 @@ func TestListAndSearchReturnURIs(t *testing.T) {
 	}
 }
 
-// Without a user, user-scoped URIs fail rather than resolve somewhere generic.
 func TestUserScopeNeedsAUser(t *testing.T) {
 	h, _, _ := setup(t)
 	ctx := scope.With(context.Background(), scope.UserScope{Connector: "mcp_feed", Channel: "c"})
@@ -114,14 +111,13 @@ func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 	ex := func(text string) session.Exchange {
 		return session.Exchange{At: started, Connector: "discord", Messages: []llm.Message{{Role: llm.RoleUser, Content: text}}}
 	}
-	// Two sessions started in the same minute get a file each.
+
 	for i := 0; i < 2; i++ {
 		if _, err := ArchiveTranscript(fs, &session.Session{Person: "jake", Started: started}, []session.Exchange{ex("hi")}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Named in local time, like every other time a person reads (D-031), and
-	// inside the reserved area, where no tool can change it (D-037).
+
 	stamp := started.Local().Format("2006/01/02-1504")
 	first := "users/jake/.tobee/conversations/" + stamp + ".md"
 	for _, p := range []string{first, "users/jake/.tobee/conversations/" + stamp + "-2.md"} {
@@ -130,7 +126,6 @@ func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 		}
 	}
 
-	// A later part of the same session joins its file rather than starting one.
 	sess := &session.Session{Person: "jake", Started: started, Transcript: first}
 	path, err := ArchiveTranscript(fs, sess, []session.Exchange{ex("later")})
 	if err != nil || path != first {
@@ -141,8 +136,6 @@ func TestArchiveTranscriptLandsInConversations(t *testing.T) {
 	}
 }
 
-// A conversation that outgrows the memory file cap continues in the next file
-// instead of failing the archive forever (D-060).
 func TestArchiveTranscriptContinuesPastTheFileCap(t *testing.T) {
 	fs, _ := sandboxfs.NewFS(t.TempDir(), 1024)
 	sess := &session.Session{Person: "jake", Started: time.Now()}
@@ -152,7 +145,7 @@ func TestArchiveTranscriptContinuesPastTheFileCap(t *testing.T) {
 			{Role: llm.RoleUser, Content: strings.Repeat("x", 400)}}})
 	}
 	part = append(part, session.Exchange{At: time.Now(), Messages: []llm.Message{
-		{Role: llm.RoleUser, Content: strings.Repeat("y", 4000)}}}) // alone bigger than the cap
+		{Role: llm.RoleUser, Content: strings.Repeat("y", 4000)}}})
 	path, err := ArchiveTranscript(fs, sess, part)
 	if err != nil {
 		t.Fatal(err)
@@ -163,12 +156,9 @@ func TestArchiveTranscriptContinuesPastTheFileCap(t *testing.T) {
 	}
 }
 
-// Lessons are the one pinned memory file (D-034): bounded, per user, and
-// framed so the model can't read its own past guesses as facts.
 func TestLessonsArePinnedPerUserAndCapped(t *testing.T) {
 	h, fs, ctx := setup(t)
 
-	// Nothing pinned before anything has been learned.
 	pinned, err := h.Pinned(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +193,6 @@ func TestLessonsArePinnedPerUserAndCapped(t *testing.T) {
 		}
 	}
 
-	// Another user's turn never sees them.
 	other := scope.With(context.Background(), scope.UserScope{Connector: "discord", User: "other", Channel: "c"})
 	pinned, _ = h.Pinned(other)
 	for _, p := range pinned {
@@ -212,7 +201,6 @@ func TestLessonsArePinnedPerUserAndCapped(t *testing.T) {
 		}
 	}
 
-	// A turn with no user at all (a timer) reads nothing rather than failing.
 	if pinned, err = h.Pinned(context.Background()); err != nil {
 		t.Fatalf("Pinned() with no scope = %v, want no error", err)
 	}
@@ -223,7 +211,6 @@ func TestLessonsArePinnedPerUserAndCapped(t *testing.T) {
 	}
 }
 
-// The cap is what makes pinning safe: the file keeps the newest lines only.
 func TestAppendLessonsTrimsAndBounds(t *testing.T) {
 	_, fs, _ := setup(t)
 	now := time.Now()
@@ -241,7 +228,6 @@ func TestAppendLessonsTrimsAndBounds(t *testing.T) {
 		t.Fatalf("lessons file is %d bytes, cap is %d", len(body), lessonsMaxBytes)
 	}
 
-	// At most three lessons per session, each line bounded.
 	_ = fs.Write("users/discord/me/"+lessonsPath, "")
 	if err := AppendLessons(fs, "discord:me",
 		[]string{"one", "two", "three", "four"}, now); err != nil {
@@ -273,8 +259,6 @@ func TestAppendLessonsIgnoresNothingToSay(t *testing.T) {
 	}
 }
 
-// The model wrote shopping_list/INDEX.md while shopping_list.md existed,
-// leaving the user with two lists and no error (D-036).
 func TestWriteRefusesASecondHomeForTheSameThing(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- eggs")
@@ -291,7 +275,6 @@ func TestWriteRefusesASecondHomeForTheSameThing(t *testing.T) {
 		t.Fatal("the duplicate file was written anyway")
 	}
 
-	// Writing to the file that already holds it works.
 	res, err = h.Call(ctx, "memory_write",
 		json.RawMessage(`{"path":"shopping_list.md","content":"- eggs\n- milk"}`))
 	if err != nil || res.IsError {
@@ -326,8 +309,6 @@ func TestWriteClashDetection(t *testing.T) {
 	}
 }
 
-// Case is compared in the stem rather than through the filesystem, which is
-// case-insensitive on macOS and not on the prod host.
 func TestNormalizeStem(t *testing.T) {
 	same := []string{"shopping_list.md", "Shopping-List.md", "shopping list.txt", "shoppinglist"}
 	want := normalizeStem(same[0])
@@ -341,7 +322,6 @@ func TestNormalizeStem(t *testing.T) {
 	}
 }
 
-// Knowing what exists shouldn't need a tool call the model won't make (D-036).
 func TestManifestIsPinnedWithNamesOnly(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- eggs and other secrets")
@@ -366,7 +346,7 @@ func TestManifestIsPinnedWithNamesOnly(t *testing.T) {
 			t.Fatalf("manifest missing %q:\n%s", want, block)
 		}
 	}
-	// Names only: no contents, and no transcript paths crowding it out.
+
 	if strings.Contains(block, "secrets") || strings.Contains(block, "29-0214") {
 		t.Fatalf("manifest leaked contents or transcript paths:\n%s", block)
 	}
@@ -388,8 +368,6 @@ func TestManifestEmptyWithoutAUser(t *testing.T) {
 	}
 }
 
-// The conversation record and what tobee learned are code-owned: readable and
-// searchable, never writable by a tool, however the request is phrased (D-037).
 func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/.tobee/conversations/2026/09/29-0214.md", "what we said")
@@ -417,7 +395,7 @@ func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 			}
 		})
 	}
-	// Nothing was touched.
+
 	if got, _ := fs.Read("users/discord/me/.tobee/conversations/2026/09/29-0214.md"); got != "what we said" {
 		t.Fatalf("transcript = %q, want it unchanged", got)
 	}
@@ -425,12 +403,10 @@ func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 		t.Fatalf("lessons = %q, want them unchanged", got)
 	}
 
-	// Still readable and searchable: that is the point of archiving them.
 	if got, err := h.ReadResource(ctx, "memory://user/.tobee/conversations/2026/09/29-0214.md"); err != nil || got != "what we said" {
 		t.Fatalf("ReadResource = %q, %v; the record must stay readable", got, err)
 	}
-	// Searchable, but only when asked for: the archive is a record of what was
-	// said, not where facts live (D-042).
+
 	res, err := h.Call(ctx, "memory_grep", json.RawMessage(`{"pattern":"what we said"}`))
 	if err != nil || res.Text != "no matches" {
 		t.Fatalf("memory_grep = %+v, %v; the archive must be out of the default search", res, err)
@@ -440,13 +416,11 @@ func TestReservedAreaIsReadOnlyToTools(t *testing.T) {
 		t.Fatalf("memory_grep history=true = %+v, %v; the record must stay searchable", res, err)
 	}
 
-	// User space is unaffected.
 	if res, err := h.Call(ctx, "memory_write", json.RawMessage(`{"path":"notes.md","content":"fine"}`)); err != nil || res.IsError {
 		t.Fatalf("a normal write was refused: %+v, %v", res, err)
 	}
 }
 
-// Files written before D-037 are moved under the reserved area at boot.
 func TestMigrateReservedMovesOldPaths(t *testing.T) {
 	fs, err := sandboxfs.NewFS(t.TempDir(), 64*1024)
 	if err != nil {
@@ -474,21 +448,19 @@ func TestMigrateReservedMovesOldPaths(t *testing.T) {
 			t.Fatalf("left behind at the old path: %s", p)
 		}
 	}
-	// User space is not touched, however it is named.
+
 	for _, p := range []string{"users/jake/notes.md", "users/jake/deep/conversations/keep.md"} {
 		if !fs.Exists(p) {
 			t.Fatalf("a user's own file was moved: %s", p)
 		}
 	}
 
-	MigrateReserved(fs) // idempotent
+	MigrateReserved(fs)
 	if got, _ := fs.Read("users/jake/.tobee/lessons.md"); got != "old lesson" {
 		t.Fatalf("second migration changed things: %q", got)
 	}
 }
 
-// Sessions, tasks and jobs live outside the memory root, so no tool reaches
-// them at all — the sandbox is the boundary (D-002, D-037).
 func TestStateOutsideMemoryIsUnreachable(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(dir+"/sessions", 0o755); err != nil {
@@ -525,8 +497,6 @@ func TestStateOutsideMemoryIsUnreachable(t *testing.T) {
 	}
 }
 
-// The coarse pass says which files matter and which spans to read, so the fine
-// pass needs no guessing (D-038).
 func TestSearchCoarseThenRange(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/food.md",
@@ -539,12 +509,11 @@ func TestSearchCoarseThenRange(t *testing.T) {
 	if !strings.Contains(coarse.Text, "memory://user/food.md  2 matches") {
 		t.Fatalf("coarse row = %q", coarse.Text)
 	}
-	// No file contents in counting mode: it says where to look, not what is there.
+
 	if strings.Contains(coarse.Text, "basil") {
 		t.Fatalf("counting mode leaked contents: %q", coarse.Text)
 	}
 
-	// Line numbers come from a normal grep, and read back as a range.
 	lines, err := h.Call(ctx, "memory_grep", json.RawMessage(`{"pattern":"pizza","dir":"","scope":"user"}`))
 	if err != nil || !strings.Contains(lines.Text, "memory://user/food.md:3") {
 		t.Fatalf("line mode = %+v, %v", lines, err)
@@ -562,7 +531,6 @@ func TestSearchCoarseThenRange(t *testing.T) {
 		t.Fatalf("range read returned more than the span:\n%s", fine.Text)
 	}
 
-	// Several spans in one call, so a file costs one step however scattered.
 	multi, err := h.Call(ctx, "resources_read", json.RawMessage(`{"uri":"memory://user/food.md#L1,L8"}`))
 	if err != nil || multi.IsError {
 		t.Fatalf("multi = %+v, %v", multi, err)
@@ -572,7 +540,6 @@ func TestSearchCoarseThenRange(t *testing.T) {
 	}
 }
 
-// context=N answers in place, which is the rung that saves a whole read.
 func TestSearchWithContextLines(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/food.md", "one\ntwo\npizza\nfour\nfive\n")
@@ -603,7 +570,7 @@ func TestSearchScopedToDir(t *testing.T) {
 	if !strings.Contains(res.Text, "recipes/pizza.md") {
 		t.Fatalf("dir search found nothing:\n%s", res.Text)
 	}
-	// A dir cannot be used to leave the scope.
+
 	esc, err := h.Call(ctx, "memory_grep", json.RawMessage(`{"pattern":"pizza","dir":"../other","scope":"user"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -613,8 +580,6 @@ func TestSearchScopedToDir(t *testing.T) {
 	}
 }
 
-// A fragment that isn't a line range is refused rather than silently returning
-// the whole file, which would blow the result cap.
 func TestBadFragmentIsRefused(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/food.md", "pizza")
@@ -628,13 +593,10 @@ func TestBadFragmentIsRefused(t *testing.T) {
 	}
 }
 
-// The reported failure: "shopping_list" matched twenty lines of saved
-// transcripts — all of them about past tool calls — and the file that actually
-// held the list never appeared, so the turn wandered off into status (D-042).
 func TestSearchPrefersRealFilesOverTheArchive(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- Bread\n- Milk\n- Lettuce\n")
-	// A transcript that mentions the phrase far more often than the real file.
+
 	var transcript strings.Builder
 	for i := 0; i < 30; i++ {
 		fmt.Fprintf(&transcript, "> called `memory_list` {} for shopping_list\n> result: shopping_list.md\n\n")
@@ -652,8 +614,6 @@ func TestSearchPrefersRealFilesOverTheArchive(t *testing.T) {
 		t.Fatalf("the archive reached a default search:\n%s", res.Text)
 	}
 
-	// With history on, the archive comes after user space, so the real file
-	// still leads and keeps its share of the limit.
 	res, err = h.Call(ctx, "memory_grep", json.RawMessage(
 		`{"pattern":"shopping_list","scope":"user","history":true,"limit":5}`))
 	if err != nil || res.IsError {
@@ -664,12 +624,6 @@ func TestSearchPrefersRealFilesOverTheArchive(t *testing.T) {
 	}
 }
 
-// "What is in my shopping list?" matched shopping_list.md by name — the phrase
-// appears nowhere in its contents, which are "- Milk", "- Bread" — and the old
-// result was the bare URI. With nothing to act on, the model called memory_grep
-// four more ways, each returning the same line, until the stall guard stopped
-// the turn; the list in its answer came from conversation history, not a tool.
-// A name match now brings the file's opening lines with it (D-046).
 func TestNameMatchBringsTheContentsWithIt(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/shopping_list.md", "- Milk\n- Bread\n- Eggs\n- Apples\n")
@@ -682,7 +636,7 @@ func TestNameMatchBringsTheContentsWithIt(t *testing.T) {
 	if !strings.Contains(res.Text, "memory://user/shopping_list.md") {
 		t.Fatalf("the name match is gone:\n%s", res.Text)
 	}
-	// The answer is in the result, with line numbers a #L.. read can use.
+
 	for _, want := range []string{"1  - Milk", "2  - Bread", "3  - Eggs", "4  - Apples"} {
 		if !strings.Contains(res.Text, want) {
 			t.Fatalf("preview missing %q:\n%s", want, res.Text)
@@ -714,8 +668,6 @@ func TestNameMatchPreviewIsCappedAndSaysSo(t *testing.T) {
 	}
 }
 
-// A content hit still reports lines the way it did; the preview is only for a
-// match that has no line of its own.
 func TestContentHitsAreUnchangedByThePreview(t *testing.T) {
 	h, fs, ctx := setup(t)
 	_ = fs.Write("users/discord/me/notes.md", "nothing\nI like pizza\nnothing\n")
@@ -732,10 +684,6 @@ func TestContentHitsAreUnchangedByThePreview(t *testing.T) {
 	}
 }
 
-// The same failure recurs, so reflection draws the same lesson again. Each
-// duplicate used to push a distinct lesson out under the byte cap: one real
-// lessons.md carried "list the schedule for the id, then cancel it" seven times
-// out of sixteen lines (D-047).
 func TestAppendLessonsDropsOnesAlreadyLearned(t *testing.T) {
 	_, fs, _ := setup(t)
 	const person = "jake"
@@ -747,7 +695,7 @@ func TestAppendLessonsDropsOnesAlreadyLearned(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Same advice, different date, different punctuation and case.
+
 	if err := AppendLessons(fs, person, []string{"List the schedule for the id, then cancel it."},
 		day.AddDate(0, 0, 9)); err != nil {
 		t.Fatal(err)
@@ -760,7 +708,6 @@ func TestAppendLessonsDropsOnesAlreadyLearned(t *testing.T) {
 		t.Fatalf("the first date should be kept, not re-stamped:\n%s", body)
 	}
 
-	// A genuinely different lesson still lands.
 	if err := AppendLessons(fs, person, []string{"check memory before saying you don't know"},
 		day.AddDate(0, 0, 10)); err != nil {
 		t.Fatal(err)

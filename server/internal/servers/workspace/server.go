@@ -1,5 +1,3 @@
-// Package workspace is the built-in "workspace" MCP server over the configured
-// workspace areas; search defaults to area="all".
 package workspace
 
 import (
@@ -13,8 +11,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/workspace"
 )
 
-// New appends the areas to instructions (D-011). Skip it when areas.Len() == 0:
-// a server with no usable area is worse than none.
 func New(instructions string, areas *workspace.Areas) *mcpserver.Server {
 	srv := mcpserver.New("workspace", withAreas(instructions, areas))
 	srv.Add(mcpserver.Tool{
@@ -91,7 +87,6 @@ loose=true lets a phrase match any spelling of it. count=true gives per-file mat
 	return srv
 }
 
-// withAreas never includes the host path.
 func withAreas(instructions string, areas *workspace.Areas) string {
 	var sb strings.Builder
 	sb.WriteString(strings.TrimSpace(instructions))
@@ -253,7 +248,7 @@ func grepHandler(areas *workspace.Areas) mcpserver.Handler {
 					fmt.Fprintf(&sb, "%s  %d matches\n", u, h.Count)
 				case h.Context:
 					fmt.Fprintf(&sb, "  %d  %s\n", h.Line, h.Text)
-					continue // a context line rides along with its match
+					continue
 				default:
 					fmt.Fprintf(&sb, "%s:%d  %s\n", u, h.Line, strings.TrimSpace(h.Text))
 				}

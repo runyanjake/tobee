@@ -12,7 +12,6 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 )
 
-// maxPerPoll keeps a flooded inbox from filling the task queue; the rest wait.
 const maxPerPoll = 20
 
 type message struct {
@@ -42,7 +41,6 @@ func (msg message) event() event.Event {
 	}
 }
 
-// poll leaves mail from other senders untouched: unread, and never parsed.
 func (m *Mailbox) poll() ([]message, error) {
 	c, err := m.dial()
 	if err != nil {
@@ -71,7 +69,6 @@ func (m *Mailbox) poll() ([]message, error) {
 		return nil, nil
 	}
 
-	// Envelopes first: the sender decides whether the body is read at all.
 	envs, err := c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Envelope: true}).Collect()
 	if err != nil {
 		return nil, fmt.Errorf("email: fetch envelopes: %w", err)
@@ -135,7 +132,6 @@ func (m *Mailbox) poll() ([]message, error) {
 	if len(done) > 0 {
 		store := &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagSeen}}
 		if err := c.Store(imap.UIDSetNum(done...), store, nil).Close(); err != nil {
-			// Ingest dedup absorbs the repeat on the next poll.
 			slog.Warn("email: mark seen failed", "err", err)
 		}
 	}

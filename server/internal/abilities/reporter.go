@@ -1,5 +1,3 @@
-// Package abilities holds the Reporter contract behind the status tools.
-// Output is appended to replies verbatim (D-014), so it must be deterministic.
 package abilities
 
 import (
@@ -11,14 +9,6 @@ import (
 	"time"
 )
 
-// Reporter's Render returns full (status_report) and one-sentence summary
-// (status_summary) text, shown verbatim; return "" when there is nothing to
-// say. Name must be unique.
-//
-// The summary is read by a person, so it speaks as tobee ("I've handled 2
-// messages") and reports activity — what was done, what failed, what is
-// waiting. Inventory, counts of connected things and internal names belong in
-// the full report, which is the operator's view (D-035).
 type Reporter interface {
 	Name() string
 	Render(ctx context.Context, since time.Time) (full, summary string)
@@ -33,7 +23,6 @@ func NewRegistry() *Registry {
 	return &Registry{reps: make(map[string]Reporter)}
 }
 
-// Register replaces any earlier Reporter with the same name.
 func (r *Registry) Register(rep Reporter) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -51,7 +40,6 @@ func (r *Registry) Names() []string {
 	return out
 }
 
-// RenderReport shows silent reporters as "(idle)" so the user sees they were asked.
 func (r *Registry) RenderReport(ctx context.Context, since time.Time) string {
 	now := time.Now()
 	var b strings.Builder
@@ -73,7 +61,6 @@ func (r *Registry) RenderReport(ctx context.Context, since time.Time) string {
 	return b.String()
 }
 
-// RenderSummary drops empty summaries and falls back to "Everything quiet.".
 func (r *Registry) RenderSummary(ctx context.Context, since time.Time) string {
 	var parts []string
 	for _, rep := range r.sorted() {

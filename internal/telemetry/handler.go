@@ -6,14 +6,11 @@ import (
 	"strings"
 )
 
-// markerMaxLen keeps the tag column narrow enough to scan.
 const markerMaxLen = 24
 
-// Handler puts a scannable [TAG] at the front of every message and adds
-// cat=system to any record that sets no category (D-022, D-040).
 type Handler struct {
 	inner  slog.Handler
-	cat    Category // from WithAttrs, for records that carry no "subsystem: event" message
+	cat    Category
 	hasCat bool
 }
 
@@ -41,8 +38,7 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 			r.AddAttrs(slog.String(Key, string(System)))
 		}
 	}
-	// The message keeps its original text: CI and anyone grepping for a known
-	// line still match, and the tag only adds a column to read by.
+
 	out := slog.NewRecord(r.Time, r.Level, "["+Marker(r.Message, cat)+"] "+r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
 		out.AddAttrs(a)
@@ -68,10 +64,6 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	return &Handler{inner: h.inner.WithGroup(name), cat: h.cat, hasCat: h.hasCat}
 }
 
-// Marker derives the tag from the message itself — "agent: tool call" becomes
-// TOOL_CALL — so no call site passes one and a tag can never disagree with the
-// text beside it. A message with no "subsystem: event" shape falls back to its
-// category.
 func Marker(msg string, cat Category) string {
 	_, event, ok := strings.Cut(msg, ": ")
 	if !ok || strings.TrimSpace(event) == "" {

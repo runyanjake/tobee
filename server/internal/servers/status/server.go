@@ -1,8 +1,3 @@
-// Package status is the built-in "status" MCP server, rendered by each
-// abilities.Reporter. Only the report is Verbatim (D-014): a verbatim result is
-// appended to the reply whether or not the reply is about it, so a stray
-// summary call put "I've handled 3 messages on Discord" at the end of answers
-// about shopping lists (D-046).
 package status
 
 import (
@@ -19,12 +14,11 @@ import (
 
 const defaultWindow = time.Hour
 
-// maxWindow: no reporter retains state longer, so a larger window would imply false precision.
 const maxWindow = 30 * 24 * time.Hour
 
 func New(instructions string, reps *abilities.Registry) *mcpserver.Server {
 	srv := mcpserver.New("status", instructions)
-	// A relative duration, not a timestamp: the model has no clock and guesses its training cutoff.
+
 	windowSchema := json.RawMessage(`{
 		"type": "object",
 		"properties": {
@@ -60,7 +54,6 @@ func New(instructions string, reps *abilities.Registry) *mcpserver.Server {
 	return srv
 }
 
-// parseSince converts `window` into the absolute instant reporters filter on.
 func parseSince(args json.RawMessage) (time.Time, error) {
 	var in struct {
 		Window string `json:"window"`
@@ -74,7 +67,6 @@ func parseSince(args json.RawMessage) (time.Time, error) {
 	return time.Now().Add(-d), nil
 }
 
-// parseWindow adds a "d" (days) suffix, which time.ParseDuration lacks.
 func parseWindow(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {

@@ -1,5 +1,3 @@
-// Package openai forces one tool choice via a response_format JSON Schema, not native
-// tools/tool_choice, which Ollama ignores (D-023).
 package openai
 
 import (
@@ -17,17 +15,15 @@ import (
 	"github.com/runyanjake/tobee/server/internal/llm"
 )
 
-// Low because every call is a structured decision; the voice comes from the persona.
 const DefaultTemperature = 0.1
 
-// Zero values mean defaults; Temperature is a pointer so 0 is expressible.
 type Options struct {
-	BaseURL     string // includes the version, e.g. http://host/v1; /chat/completions is appended
+	BaseURL     string
 	Model       string
-	APIKey      string // sent as a bearer token when set
+	APIKey      string
 	Temperature *float64
-	MaxTokens   int           // default 2048
-	Timeout     time.Duration // HTTP timeout, default 10m
+	MaxTokens   int
+	Timeout     time.Duration
 }
 
 type Provider struct {
@@ -73,7 +69,7 @@ func (p *Provider) Decide(ctx context.Context, msgs []llm.Message, tools []llm.T
 
 	wire := make([]llm.Message, 0, len(msgs)+1)
 	wire = append(wire, msgs...)
-	// The schema isn't shown to the model, so each request ends with a tool menu, never stored.
+
 	wire = append(wire, llm.Message{Role: llm.RoleUser, Content: renderMenu(tools)})
 
 	req := chatRequest{
@@ -86,7 +82,7 @@ func (p *Provider) Decide(ctx context.Context, msgs []llm.Message, tools []llm.T
 			JSONSchema: jsonSchema{
 				Name:   "tool_call",
 				Schema: schema,
-				// Strict mode on hosted APIs forbids optional properties, which tool schemas are full of.
+
 				Strict: false,
 			},
 		},
@@ -114,7 +110,6 @@ func (p *Provider) Decide(ctx context.Context, msgs []llm.Message, tools []llm.T
 	return d, nil
 }
 
-// A native tool call is accepted too: still a structured choice, not salvaged text (D-012).
 func parseDecision(m responseMessage, tools []llm.ToolSpec) (llm.ToolCall, error) {
 	offered := make(map[string]bool, len(tools))
 	for _, t := range tools {
@@ -226,7 +221,6 @@ type chatChoice struct {
 	FinishReason string          `json:"finish_reason"`
 }
 
-// Reasoning arrives as reasoning_content (vLLM, LM Studio, DeepSeek) or reasoning (Ollama).
 type responseMessage struct {
 	Content          string         `json:"content"`
 	ToolCalls        []llm.ToolCall `json:"tool_calls"`

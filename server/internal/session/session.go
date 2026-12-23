@@ -1,8 +1,3 @@
-// Package session keeps each person's recent conversation, across
-// connectors, until it goes idle (D-028). A session holds only what
-// happened — the person's messages, the tool calls made and their real
-// results, and the replies delivered — never the model's private chatter.
-// Idle sessions are handed to an archive function and dropped.
 package session
 
 import (
@@ -20,22 +15,14 @@ import (
 	"github.com/runyanjake/tobee/server/internal/llm"
 )
 
-// maxToolResultBytes caps each tool result kept in a session.
 const maxToolResultBytes = 1000
 
-// Limits bound a session (D-060). Idle ends the conversation. History is how
-// much of it each turn is given. Live is how much is held before the oldest
-// exchanges move to the transcript, until the session is back under History:
-// what a turn can't be shown anyway is archived, the live file stays bounded,
-// and the conversation keeps one transcript however long it runs.
 type Limits struct {
 	Idle    time.Duration
-	History int // bytes, measured with llm.Size
-	Live    int // bytes, measured with llm.Size; at least History
+	History int
+	Live    int
 }
 
-// Exchange is one turn: the person's message, everything tobee did, and how
-// the turn ended.
 type Exchange struct {
 	At        time.Time     `json:"at"`
 	Connector string        `json:"connector"`
@@ -45,19 +32,13 @@ type Exchange struct {
 	Outcome   *Outcome      `json:"outcome,omitempty"`
 }
 
-// Outcome is what was tried and what came of it, written by code from the
-// turn's own record (D-033). It goes to the transcript and to reflection.
-// Later turns don't need it: the recorded reply already carries the action
-// lines and the failures the person was shown (D-060).
 type Outcome struct {
-	Status   string   `json:"status"` // replied | no reply | parked
+	Status   string   `json:"status"`
 	Steps    int      `json:"steps"`
-	Acted    []string `json:"acted,omitempty"` // "✅ memory_write: wrote …"
+	Acted    []string `json:"acted,omitempty"`
 	Problems []string `json:"problems,omitempty"`
 }
 
-// Notable reports whether this outcome is worth recording: what was changed
-// counts as much as what failed (D-036).
 func (o *Outcome) Notable() bool {
 	return o != nil && (len(o.Acted) > 0 || len(o.Problems) > 0 || o.Status != "replied")
 }
@@ -68,38 +49,25 @@ type Session struct {
 	LastActive time.Time  `json:"lastActive"`
 	Exchanges  []Exchange `json:"exchanges"`
 
-	// Transcript is where this session's archived exchanges went, once any
-	// have; the rest are appended to it, so one conversation stays one file.
 	Transcript string `json:"transcript,omitempty"`
 }
 
-// ArchiveFunc appends exchanges to sess's transcript, starting one when
-// sess.Transcript is empty, and returns the transcript's path. An error keeps
-// the exchanges in the live session so a later archive retries them.
 type ArchiveFunc func(sess *Session, part []Exchange) (string, error)
 
-// ArchivedFunc is handed what left the live session, as a session holding
-// only those exchanges. It runs on Run's goroutine, outside every lock, so a
-// slow consumer (reflection calls the model) never holds up a turn.
 type ArchivedFunc func(ctx context.Context, part *Session)
 
-// Store is safe for concurrent use. Each person's session has its own lock,
-// held across everything that reads or changes it, archiving included: a turn
-// that arrives while that person's session is being archived waits its turn
-// rather than racing it (D-060).
 type Store struct {
 	dir     string
 	lim     Limits
 	archive ArchiveFunc
 
-	mu       sync.Mutex // guards the maps and archived, never a session's contents
+	mu       sync.Mutex
 	sessions map[string]*Session
 	locks    map[string]*sync.Mutex
 	archived []*Session
 	consume  ArchivedFunc
 }
 
-// Open loads sessions saved under dir.
 func Open(dir string, lim Limits, archive ArchiveFunc) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("session: mkdir: %w", err)
@@ -123,7 +91,6 @@ func Open(dir string, lim Limits, archive ArchiveFunc) (*Store, error) {
 	return s, nil
 }
 
-// OnArchived sets what Run does with exchanges once they are archived.
 func (s *Store) OnArchived(f ArchivedFunc) *Store {
 	s.mu.Lock()
 	s.consume = f
@@ -131,9 +98,6 @@ func (s *Store) OnArchived(f ArchivedFunc) *Store {
 	return s
 }
 
-// History returns the person's live session as chat messages, newest
-// exchanges kept whole until the History limit. An idle session is archived
-// first, so a stale conversation never leaks into a new one.
 func (s *Store) History(person string, now time.Time) []llm.Message {
 	if person == "" {
 		return nil
@@ -161,8 +125,6 @@ func (s *Store) History(person string, now time.Time) []llm.Message {
 	return out
 }
 
-// Record appends an exchange to the person's session, starting one if needed,
-// and archives the oldest exchanges once the session passes the Live limit.
 func (s *Store) Record(person string, ex Exchange) {
 	if person == "" || len(ex.Messages) == 0 {
 		return
@@ -186,8 +148,6 @@ func (s *Store) Record(person string, ex Exchange) {
 	s.save(sess)
 }
 
-// Run archives idle sessions every interval until ctx is done, then hands
-// what was archived to the OnArchived consumer.
 func (s *Store) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -230,7 +190,6 @@ func (s *Store) sweep(ctx context.Context, now time.Time) {
 	}
 }
 
-// lock takes the person's lock and returns its release.
 func (s *Store) lock(person string) func() {
 	s.mu.Lock()
 	l, ok := s.locks[person]
@@ -249,16 +208,13 @@ func (s *Store) get(person string) *Session {
 	return s.sessions[person]
 }
 
-// closeIfIdle archives and drops the person's session once it has been idle
-// for the Idle limit. The caller holds the person's lock, so no exchange can
-// arrive between archiving the session and removing its file.
 func (s *Store) closeIfIdle(person string, now time.Time) {
 	sess := s.get(person)
 	if sess == nil || now.Sub(sess.LastActive) < s.lim.Idle {
 		return
 	}
 	if !s.archivePart(sess, len(sess.Exchanges)) {
-		return // kept, file and all; the next sweep retries
+		return
 	}
 	s.mu.Lock()
 	delete(s.sessions, person)
@@ -270,8 +226,6 @@ func (s *Store) closeIfIdle(person string, now time.Time) {
 		"started", sess.Started.Format(time.RFC3339))
 }
 
-// trim archives the oldest exchanges once the session passes the Live limit,
-// down to what History would show, always keeping the newest exchange.
 func (s *Store) trim(sess *Session) {
 	size := 0
 	for _, ex := range sess.Exchanges {
@@ -291,8 +245,6 @@ func (s *Store) trim(sess *Session) {
 	}
 }
 
-// archivePart moves sess.Exchanges[:n] to the transcript and queues them for
-// the OnArchived consumer. On failure nothing changes.
 func (s *Store) archivePart(sess *Session, n int) bool {
 	if n == 0 {
 		return true
@@ -343,8 +295,6 @@ func writeAtomic(path string, b []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// Header opens a transcript file. A conversation too long for one file
-// continues in another, and says so.
 func (sess *Session) Header(continued bool) string {
 	title := sess.Started.Local().Format("2006-01-02 15:04 MST")
 	if continued {
@@ -353,8 +303,6 @@ func (sess *Session) Header(continued bool) string {
 	return fmt.Sprintf("# Conversation %s\n\nPerson: %s.\n", title, sess.Person)
 }
 
-// Markdown renders one exchange for the transcript: what was said and what
-// was done, from the recorded messages only.
 func (ex Exchange) Markdown() string {
 	var b strings.Builder
 	who := ex.UserName
@@ -375,9 +323,7 @@ func (ex Exchange) Markdown() string {
 			fmt.Fprintf(&b, "> result: %s\n", oneLine(m.Content))
 		}
 	}
-	// What was changed and what went wrong are both part of the record: a
-	// transcript that only shows the reply teaches the wrong lesson when the
-	// reply was wrong, and loses what was written (D-033, D-036).
+
 	if o := ex.Outcome; o.Notable() {
 		fmt.Fprintf(&b, "\n> outcome: %s after %d step%s\n", o.Status, o.Steps, plural(o.Steps))
 		for _, a := range o.Acted {
@@ -401,10 +347,6 @@ func oneLine(s string) string {
 	return llm.Clip(strings.Join(strings.Fields(s), " "), 300)
 }
 
-// Rekey moves a saved session from one person key to another before Open
-// loads it, rewriting its transcript path from oldDir to newDir. It is for
-// the one-time import of env-linked people as users (D-059); a missing
-// session is not an error.
 func Rekey(dir, from, to, oldDir, newDir string) error {
 	s := &Store{dir: dir}
 	src := s.path(from)

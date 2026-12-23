@@ -15,7 +15,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/ingest"
 )
 
-// ResourceSource emits each resources/updated notification as an event answered at replyTo.
 type ResourceSource struct {
 	host    *Host
 	server  string
@@ -69,7 +68,7 @@ func (s *ResourceSource) updated(ctx context.Context, session *mcp.ClientSession
 		}
 	}
 	body := truncate(strings.Join(parts, "\n"))
-	// Same content twice is the same event; the engine dedups on ID.
+
 	sum := sha256.Sum256([]byte(uri + "\x00" + body))
 	emit(event.Event{
 		ID:       hex.EncodeToString(sum[:12]),

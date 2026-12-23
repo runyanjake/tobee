@@ -1,6 +1,3 @@
-// Package userimport turns legacy IDENTITY_<NAME> env entries into users
-// once (D-059). It lives with the agent because it also moves the agent's
-// saved sessions; the web app never imports.
 package userimport
 
 import (
@@ -17,11 +14,6 @@ import (
 	"github.com/runyanjake/tobee/server/internal/session"
 )
 
-// Import creates a user for each env-linked person, with the name as login,
-// the accounts as integrations, and the person's memory folder and saved
-// session. A person any of whose accounts is already linked has been
-// imported and is skipped, so this runs safely on every boot until the env
-// entries are removed.
 func Import(ctx context.Context, svc *users.Service, dir *identity.Directory, sessionsDir string) error {
 	var errs []error
 	for name, accounts := range dir.People() {
@@ -37,7 +29,7 @@ func importPerson(ctx context.Context, svc *users.Service, name string, accounts
 	for _, acct := range accounts {
 		conn, id, _ := strings.Cut(acct, ":")
 		if _, err := admin.Resolve(ctx, conn, id); err == nil {
-			return nil // already imported
+			return nil
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}

@@ -13,20 +13,17 @@ import (
 	"github.com/runyanjake/tobee/internal/scope"
 )
 
-// maxPinnedBytes bounds what pinned resources add to every system prompt.
 const maxPinnedBytes = 32 * 1024
 
-// ResourceInfo describes one readable resource or resource template.
 type ResourceInfo struct {
 	Server      string
-	URI         string // a URI, or a URI template when Template is set
+	URI         string
 	Template    bool
 	Name        string
 	Description string
 	Pinned      bool
 }
 
-// Pinned is one pinned resource's content.
 type Pinned struct {
 	URI  string
 	Text string
@@ -75,7 +72,6 @@ func pinPriority(r *mcp.Resource) float64 {
 	return r.Annotations.Priority
 }
 
-// Resources lists every server's resources and templates, sorted by server.
 func (h *Host) Resources() []ResourceInfo {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -93,12 +89,6 @@ func (h *Host) Resources() []ResourceInfo {
 	return out
 }
 
-// Pinned reads every pinned resource of every trusted server, highest
-// priority first and then by server and URI, stopping at maxPinnedBytes.
-// Priority orders the system prompt, so text that never changes precedes text
-// that changes per turn and the stable prefix stays cacheable (D-010, D-024).
-// Untrusted servers cannot pin: that would put third-party text in the system
-// prompt (D-020).
 func (h *Host) Pinned(ctx context.Context) ([]Pinned, error) {
 	type ref struct {
 		c        *conn
@@ -138,10 +128,6 @@ func (h *Host) Pinned(ctx context.Context) ([]Pinned, error) {
 	return out, nil
 }
 
-// ReadResource reads uri from the server that lists it or whose template
-// prefix matches it. A #L.. fragment selects line ranges and is handled here,
-// never sent on: MCP has no range parameter, so a server — ours or a third
-// party's — needs no knowledge of it (D-038).
 func (h *Host) ReadResource(ctx context.Context, uri string) (string, error) {
 	base, ranges, err := cutRanges(uri)
 	if err != nil {
@@ -161,9 +147,6 @@ func (h *Host) ReadResource(ctx context.Context, uri string) (string, error) {
 	return truncate(text), nil
 }
 
-// cutRanges splits "uri#L10-20,L40" into the bare URI and its spans. A
-// fragment that isn't a line range is an error rather than a silent whole-file
-// read, which would quietly blow the result cap.
 func cutRanges(uri string) (string, []LineRange, error) {
 	base, frag, ok := strings.Cut(uri, "#")
 	if !ok || strings.TrimSpace(frag) == "" {
@@ -191,7 +174,6 @@ func cutRanges(uri string) (string, []LineRange, error) {
 	return base, out, nil
 }
 
-// LineRange is an inclusive 1-based span of lines.
 type LineRange struct {
 	From int
 	To   int
@@ -204,8 +186,6 @@ func (r LineRange) String() string {
 	return fmt.Sprintf("L%d-%d", r.From, r.To)
 }
 
-// sliceRanges returns only the requested spans, each under a header saying
-// where it came from so a follow-up range can be derived from it.
 func sliceRanges(base, text string, ranges []LineRange) string {
 	lines := strings.Split(text, "\n")
 	var b strings.Builder
@@ -239,8 +219,6 @@ func (h *Host) owner(uri string) *conn {
 			}
 		}
 		for _, t := range c.templates {
-			// The literal text before the first expression is enough to route:
-			// servers claim distinct schemes or paths.
 			prefix, _, _ := strings.Cut(t.URITemplate, "{")
 			if prefix != "" && strings.HasPrefix(uri, prefix) && len(prefix) > bestLen {
 				best, bestLen = c, len(prefix)
@@ -275,7 +253,6 @@ func (h *Host) read(ctx context.Context, c *conn, uri string) (string, error) {
 	return strings.Join(parts, "\n"), nil
 }
 
-// sortedConns returns connections by name. Caller holds h.mu.
 func (h *Host) sortedConns() []*conn {
 	out := make([]*conn, 0, len(h.conns))
 	for _, c := range h.conns {

@@ -39,7 +39,7 @@ func TestOpenTwiceKeepsData(t *testing.T) {
 	}
 	u, _ := db.Admin().CreateUser(context.Background(), "jake", settings("Jake"), nil)
 	db.Close()
-	db, err = Open(path) // migrations already applied: a no-op
+	db, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestUpdateSettingsBumpsVersionAndRefusesStaleWrites(t *testing.T) {
 	if v, _ := h.Version(ctx); v != got.Version {
 		t.Fatalf("Version() = %d, want %d", v, got.Version)
 	}
-	// A second editor still holding the old version loses, rather than overwriting.
+
 	if _, err := h.UpdateSettings(ctx, u.Version, settings("Stale")); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale write: err = %v, want ErrStale", err)
 	}
@@ -124,7 +124,7 @@ func TestLinkResolveAndScopedIntegrations(t *testing.T) {
 	if _, err := admin.Resolve(ctx, "discord", "999"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unlinked: err = %v", err)
 	}
-	// One user's handle never sees another's rows.
+
 	links, _ := db.For(a.ID).Integrations(ctx)
 	if len(links) != 1 || links[0].AccountID != "123" {
 		t.Fatalf("a's integrations = %+v", links)
@@ -179,8 +179,6 @@ func TestWebSessionsExpireAndPasswordChangeSignsOut(t *testing.T) {
 	}
 }
 
-// The agent and the web app may boot at the same moment on one database;
-// each migration must run exactly once and neither may fail.
 func TestConcurrentOpensMigrateOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tobee.db")
 	errs := make(chan error, 4)
@@ -210,8 +208,6 @@ func TestConcurrentOpensMigrateOnce(t *testing.T) {
 	}
 }
 
-// Status is set from the backend; it moves the version so the agent sees it,
-// and disabling signs the user out of the web app.
 func TestSetStatusBumpsVersionAndSignsOut(t *testing.T) {
 	db := open(t)
 	ctx := context.Background()
