@@ -36,6 +36,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `server/internal/mcpserver/` | Builder for built-in MCP servers (scope from `_meta`, error results, tobee metadata). |
 | `server/internal/servers/` | Built-in MCP servers: `memory/`, `workspace/`, `reminders/`, `status/`, `user/`, `resources/` (the read path), `system/` (pinned prompts). |
 | `server/internal/connectors/` | `discord/` and `email/`: each is a source, a delivery channel, and an MCP server. |
+| `server/internal/linking/` | `Confirmer`: the `Linker` each connector runs on inbound messages to confirm a one-time link code (D-065). |
 | `server/internal/delivery/` | `Router` from connector name to `Channel` / `Editor` / `Reactor`. |
 | `server/internal/llm/` | `Model` interface (`Decide`: choose one tool), message types. `openai/`: the OpenAI-compatible provider (structured output, schema sanitizer, tool menu). |
 | `server/internal/scheduler/` | `JobManager`: model-created jobs, an ingest source. |
@@ -51,7 +52,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
 | `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
-| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
+| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
 | `internal/users/` | Shared. User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
 | `internal/scope/`, `internal/event/` | Shared. Per-turn user/channel scope (on `context.Context` and in MCP `_meta`); `Event`, `Address`, `Actor`, resume keys. |
@@ -97,7 +98,7 @@ go vet ./...
 docker build -f server/Dockerfile --target lint .   # agent CI lint stage (whole module)
 docker build -f server/Dockerfile --target test .   # agent CI test stage: go test ./... against the image's GNU grep
 
-# Users sign up in the web app. The backend manages any user from the shell (D-063):
+# Users sign up in the web app and link their own accounts with a code (D-065). The backend manages any user from the shell (D-063):
 # Users are named by their sign-in email (D-064).
 cd server && echo 'a long password' | go run ./cmd/tobee user create jake@example.com -first Jake -last Runyan -password-stdin
 cd server && go run ./cmd/tobee user link jake@example.com discord 264301820258680834
@@ -214,6 +215,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 - The web app is served at `https://tobee.whitney.rip` by the host's Traefik: `web/docker-compose.yml` joins the external `traefik` network and sets the router labels (router and service name `tobee`, `lets-encrypt` resolver). It publishes no host port. The agent serves no HTTP and stays off that network.
 - The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule lives in `users.Service`, not in a handler.
 - Users are silos (D-063). There are no roles or admin users, and no user acts on another. A web handler acts only on the signed-in user (`rq.me.ID`), and no route takes a user ID. Anything that changes another user's data (status, links, fixes) belongs to the backend: `tobee user`, a backend-only admin API, or the database. Don't add an admin page to the web app.
+- A user links a connector account only by proving they hold it: a one-time code from `/settings`, sent from that account, confirmed by the connector before the message is emitted (D-065). A new connector calls its `linking.Linker` on every inbound message, passes the sender it authenticated (never a name or a header the sender picks freely, beyond what identity resolution already trusts), and says whether others could read the message.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 
 ### Git

@@ -280,3 +280,66 @@ func TestNamesAndEmailAreStored(t *testing.T) {
 		t.Fatalf("UserByEmail() = %+v, %v", got, err)
 	}
 }
+
+func TestConfirmLinkSpendsTheCodeOnlyWhenItLinks(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	a, b := mustCreate(t, db, "a"), mustCreate(t, db, "b")
+	admin := db.Admin()
+	if _, err := admin.Link(ctx, b.ID, "discord", "taken"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.For(a.ID).CreateLinkCode(ctx, "h1", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ConfirmLink(ctx, "h1", "discord", "taken"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("linked account: err = %v, want ErrConflict", err)
+	}
+	in, err := admin.ConfirmLink(ctx, "h1", "Discord", " 42 ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.UserID != a.ID || in.AccountID != "42" || in.VerifiedAt.IsZero() {
+		t.Fatalf("integration = %+v", in)
+	}
+	if _, err := admin.ConfirmLink(ctx, "h1", "discord", "43"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reused code: err = %v, want ErrNotFound", err)
+	}
+	links, _ := db.For(a.ID).Integrations(ctx)
+	if len(links) != 1 || links[0].VerifiedAt.IsZero() {
+		t.Fatalf("a's integrations = %+v", links)
+	}
+	links, _ = db.For(b.ID).Integrations(ctx)
+	if len(links) != 1 || !links[0].VerifiedAt.IsZero() {
+		t.Fatalf("backend link should be unverified: %+v", links)
+	}
+}
+
+func TestLinkCodesExpireAndAreReplaced(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	a := mustCreate(t, db, "a")
+	admin, h := db.Admin(), db.For(a.ID)
+	h.CreateLinkCode(ctx, "old", time.Now().Add(-time.Second))
+	if _, err := admin.ConfirmLink(ctx, "old", "discord", "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired code: err = %v", err)
+	}
+	if _, err := h.PendingLinkCode(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired code still pending: %v", err)
+	}
+	h.CreateLinkCode(ctx, "first", time.Now().Add(time.Minute))
+	h.CreateLinkCode(ctx, "second", time.Now().Add(time.Minute))
+	if _, err := admin.ConfirmLink(ctx, "first", "discord", "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replaced code: err = %v", err)
+	}
+	if _, err := h.PendingLinkCode(ctx); err != nil {
+		t.Fatalf("new code not pending: %v", err)
+	}
+
+	if err := h.SetStatus(ctx, StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ConfirmLink(ctx, "second", "discord", "1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("disabled user's code: err = %v", err)
+	}
+}

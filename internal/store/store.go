@@ -57,7 +57,7 @@ func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} 
 // Append-only: never edit an applied migration. users.role is unused and
 // users.display_name is written but not read; both stay until a later release so
 // an older build of either service keeps working. users.login holds the sign-in
-// email.
+// email. user_integrations.verified_at is NULL for a link the backend made.
 var migrations = []string{
 	`CREATE TABLE users (
 		id               TEXT PRIMARY KEY,
@@ -91,6 +91,13 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT '';
 	UPDATE users SET first_name = display_name;`,
+	`ALTER TABLE user_integrations ADD COLUMN verified_at INTEGER;
+	CREATE TABLE link_codes (
+		code_hash  TEXT PRIMARY KEY,
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX link_codes_user ON link_codes(user_id);`,
 }
 
 // SQLite returns SQLITE_BUSY without calling the busy handler when two processes

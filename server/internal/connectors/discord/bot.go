@@ -16,6 +16,7 @@ import (
 	"github.com/runyanjake/tobee/internal/event"
 	"github.com/runyanjake/tobee/internal/scope"
 	"github.com/runyanjake/tobee/server/internal/ingest"
+	"github.com/runyanjake/tobee/server/internal/linking"
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
 )
 
@@ -32,6 +33,8 @@ type Bot struct {
 
 	emitMu sync.RWMutex
 	emit   ingest.Emit
+
+	link linking.Linker
 
 	namesMu sync.RWMutex
 	names   map[string]string
@@ -92,6 +95,9 @@ func New(cfg Config) (*Bot, error) {
 
 func (b *Bot) Name() string { return Name }
 
+// Call before Run.
+func (b *Bot) SetLinker(l linking.Linker) { b.link = l }
+
 func (b *Bot) Run(ctx context.Context, emit ingest.Emit) error {
 	if err := b.session.Open(); err != nil {
 		return fmt.Errorf("discord: open gateway: %w", err)
@@ -131,6 +137,10 @@ func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
 
 func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if m.Author == nil || m.Author.Bot || m.Author.ID == s.State.User.ID {
+		return
+	}
+	// Ahead of the scope check so a code posted anywhere is still revoked.
+	if b.handleLinkCode(s, m) {
 		return
 	}
 	if !b.inScope(s, m) {
@@ -189,6 +199,23 @@ func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) 
 		ev.InReplyTo = ref.ID
 	}
 	emit(ev)
+}
+
+func (b *Bot) handleLinkCode(s *discordgo.Session, m *discordgo.MessageCreate) bool {
+	if b.link == nil {
+		return false
+	}
+	reply, ok := b.link(context.Background(), m.Author.ID, m.Content, m.GuildID == "")
+	if !ok {
+		return false
+	}
+	if !b.inScope(s, m) {
+		return true
+	}
+	if _, err := b.Send(context.Background(), event.Address{Connector: Name, Channel: m.ChannelID}, reply); err != nil {
+		slog.Warn("discord: link reply failed", "channel", m.ChannelID, "err", err)
+	}
+	return true
 }
 
 var nameRe = regexp.MustCompile(`(?i)\btobee\b`)

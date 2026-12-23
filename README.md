@@ -169,12 +169,12 @@ Jenkins (`server/Jenkinsfile`, set as the agent job's Script Path) runs the same
 
 ### Users and the settings web app
 
-Users, their linked Discord/email accounts and their settings (first and last name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up with their email in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
+Users, their linked Discord/email accounts and their settings (first and last name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up with their email in the settings web app (`web/`, its own service) and manage only their own account. Users link their own Discord or email account from settings: they get a one-time code and send it to tobee from that account (a Discord DM, or an email from the address, which must be on `EMAIL_ALLOWED`). There are no admin users; anything that changes another user's data (disabling someone, linking an account for them) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
 
 ```bash
 # Backend user management, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
 docker exec tobee-tobee-1 ./tobee user list
-docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # until users can link their own (PWS-111)
+docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # operator fix; users link their own from settings
 docker exec tobee-tobee-1 ./tobee user disable jake                           # or enable, passwd, delete
 
 # Web app: dev (with the agent) and prod (its own compose project)
