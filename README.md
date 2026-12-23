@@ -33,7 +33,7 @@ flowchart LR
             delivery["Delivery router<br/>reply to origin"]
         end
         ollama["📦 ollama<br/>GPU · /v1/chat/completions"]
-        data[("/pwspool/software/tobee → /app/data<br/>memory · scheduler/jobs · tasks")]
+        data[("/pwspool/software/tobee → /app/data<br/>tobee.db · memory · tasks")]
     end
 
     user <--> discordAPI
@@ -176,6 +176,8 @@ Users, their linked Discord/email accounts and their settings (first and last na
 docker exec tobee-tobee-1 ./tobee user list
 docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # operator fix; users link their own from settings
 docker exec tobee-tobee-1 ./tobee user disable jake                           # or enable, passwd, delete
+docker exec tobee-tobee-1 ./tobee migrate -dry-run                            # reminders still in scheduler/jobs/*.json that can't be attributed
+docker exec tobee-tobee-1 ./tobee migrate -orphans=skip                       # import the rest; every old file moves to data/legacy/<ts>/
 
 # Web app: dev (with the agent) and prod (its own compose project)
 (cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080
@@ -212,7 +214,7 @@ docker compose -f server/docker-compose.ollama.yml logs tobee | grep -E "PROTOCO
 # Inspect queued and parked tasks, memory, and scheduled jobs on the prod host
 ls /pwspool/software/tobee/tasks/pending /pwspool/software/tobee/tasks/parked
 ls -R /pwspool/software/tobee/memory
-cat /pwspool/software/tobee/scheduler/jobs/*.json
+sqlite3 /pwspool/software/tobee/tobee.db 'SELECT id, user_id, cron, datetime(at, "unixepoch"), prompt FROM jobs'
 
 # Check which models Ollama has pulled
 docker compose -f server/docker-compose.ollama.yml exec ollama ollama list

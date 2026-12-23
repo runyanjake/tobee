@@ -11,10 +11,6 @@ func TestFormatWhen(t *testing.T) {
 	if err != nil {
 		t.Skipf("zoneinfo unavailable: %v", err)
 	}
-	old := time.Local
-	time.Local = la
-	defer func() { time.Local = old }()
-
 	now := time.Now().In(la)
 
 	evening := time.Date(now.Year(), now.Month(), now.Day(), 18, 0, 0, 0, la)
@@ -32,7 +28,7 @@ func TestFormatWhen(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := FormatWhen(tc.at); got != tc.want {
+			if got := FormatWhen(tc.at, la); got != tc.want {
 				t.Fatalf("FormatWhen() = %q, want %q", got, tc.want)
 			}
 		})
@@ -40,7 +36,7 @@ func TestFormatWhen(t *testing.T) {
 }
 
 func TestFormatWhenDistantDateNamesTheDay(t *testing.T) {
-	got := FormatWhen(time.Now().Add(72 * time.Hour))
+	got := FormatWhen(time.Now().Add(72*time.Hour), nil)
 	for _, unwanted := range []string{"today", "tomorrow"} {
 		if strings.Contains(got, unwanted) {
 			t.Fatalf("FormatWhen(+72h) = %q, should not say %q", got, unwanted)
@@ -48,5 +44,17 @@ func TestFormatWhenDistantDateNamesTheDay(t *testing.T) {
 	}
 	if len(strings.Fields(got)) < 4 {
 		t.Fatalf("FormatWhen(+72h) = %q, want weekday, date, time and zone", got)
+	}
+}
+
+func TestFormatWhenUsesTheGivenZone(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Skipf("zoneinfo unavailable: %v", err)
+	}
+	at := time.Now().Add(72 * time.Hour).Truncate(time.Hour)
+	got := FormatWhen(at.UTC(), tokyo)
+	if want := at.In(tokyo).Format("3:04pm") + " JST"; !strings.Contains(got, want) {
+		t.Fatalf("FormatWhen(Tokyo) = %q, want it to contain %q", got, want)
 	}
 }

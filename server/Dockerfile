@@ -36,6 +36,6 @@ WORKDIR /app
 COPY --from=builder /app/tobee .
 COPY server/prompts ./prompts
 
-RUN mkdir -p data/memory data/tasks data/scheduler/jobs
+RUN mkdir -p data/memory data/tasks
 
 CMD ["./tobee"]

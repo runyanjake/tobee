@@ -73,7 +73,7 @@ flowchart LR
 | Built-in servers | `server/internal/servers/{memory,workspace,schedule,status,user,resources,system}` | `memory_*`, `workspace_*`, `reminders_*`, `status_*`, `user_ask`, `resources_*`; `system` serves the pinned prompt resources. |
 | Discord connector | `server/internal/connectors/discord` | Gateway source (addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message`, `discord` Reporter. |
 | Email connector | `server/internal/connectors/email` | IMAP poller source (allowlisted senders, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
-| `JobManager` | `server/internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, one JSON file per job, `schedules` Reporter. |
+| `JobManager` | `server/internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, the `jobs` table keyed by user, `schedules` Reporter scoped to the asking user. |
 | `delivery.Router` | `server/internal/delivery` | Connector name → `Channel`; optional `Editor` and `Reactor` interfaces. |
 | `llm.Model` | `server/internal/llm` | The agent's only interface to a model: `Decide(ctx, msgs, tools)` returns exactly one tool call. `ErrInvalidDecision` marks unreadable output (D-023). |
 | OpenAI-compatible provider | `server/internal/llm/openai` | Implements `llm.Model` with `response_format: json_schema` — no `tools`, no `tool_choice`. Builds the decision schema, sanitizes tool schemas to grammar-safe keywords, appends the tool menu, parses the choice, and reads reasoning and token usage. Bearer key optional. |
@@ -90,7 +90,7 @@ flowchart LR
 2. Create the LLM client, the memory FS (`DATA_DIR/memory`, 64 KiB cap), and the workspace areas.
 3. Create the abilities registry, delivery router, task queue (`DATA_DIR/tasks`), and ingest engine. Load `IDENTITY_*` into the identity directory, give it to the engine, move any newly linked memory folders (D-027), open the session store (`DATA_DIR/sessions`, `SESSION_IDLE_TIMEOUT`, archiving through the memory server) (D-028), and create the MCP host.
 4. For each configured connector (Discord if `DISCORD_TOKEN`; email if `EMAIL_IMAP_ADDR`), register its delivery channel, ingest source, allowlist, MCP server, and Reporter. Exit if there are none.
-5. Create `JobManager` (`DATA_DIR/scheduler/jobs`) and register it as a source.
+5. Import any legacy `DATA_DIR/scheduler/jobs/*.json` (refused, with an error log, if one can't be attributed), create `JobManager` on the store and register it as a source.
 6. Connect the built-in servers `memory`, `status`, `schedule`, `user`, `resources`, `system` (pinned prompts; a load failure is logged, not fatal), and `workspace` (only if areas are configured). Each one's instructions come from `server/prompts/servers/<name>.md`.
 7. Connect external servers from `MCP_SERVER_*`. A failure is logged and skipped. Register a `ResourceSource` for each server with subscriptions.
 8. Load the system prompt fragments and state templates. If any are missing, log `prompts: MISSING` at ERROR and keep running.
@@ -377,7 +377,7 @@ The model writes item 1 and item 2. Code writes item 3 and item 4, so what the r
 | Semantic | `user.md`, `facts/*.md` under a scope | `memory_write` / `memory_append` | Tool-read (D-034) |
 | Procedural | `preferences.md`, `feedback/*.md` under a scope | `memory_write` / `memory_append` | Tool-read (D-034) |
 | Core | `lessons.md` under the user scope, capped at 1 KiB | The reflection pass (D-034) | Pinned into every system prompt |
-| Scheduled | No file: the job store under `data/scheduler/jobs/` | `reminders_create`, `reminders_update` | Pinned as `<reminders>`, derived per read (D-041). An existing reminder is edited by id, never re-created (D-045) |
+| Scheduled | No file: the `jobs` table in `data/tobee.db`, per user | `reminders_create`, `reminders_update` | Pinned as `<reminders>`, derived per read (D-041). An existing reminder is edited by id, never re-created (D-045) |
 | Structural | No file: the list of paths under the user scope | — (derived) | Pinned as `<memory-files>`, capped at 1 KiB (D-036) |
 
 Episodic memory is the person's live session, recorded by code and archived to `conversations/` on idle (D-028); the model never writes a summary of it. The one thing the model does write about the past is a lesson from a failure, and only into the capped core tier (D-034). Parked tasks keep only a request and a question, for up to 24h (D-018).
@@ -393,8 +393,8 @@ data/
 │     │  ├─ lessons.md               # core tier: pinned, capped at 1 KiB (D-034)
 │     │  └─ conversations/YYYY/MM/DD-HHMM.md   # session transcripts (D-028)
 │     └─ …                           # user space: the model's to write
-├─ scheduler/
-│  └─ jobs/<id>.json                 # one file per job; ids are "j-<8 hex>"
+├─ tobee.db                         # users, integrations, web sessions, jobs (ids "j-<8 hex>")
+├─ legacy/<timestamp>/…              # files moved aside by a migration, never deleted (D-059)
 ├─ sessions/<person>.json          # live conversations (D-028)
 └─ tasks/
    ├─ pending/<nanos>-<id>.json      # queued and in-flight tasks; ids are "t-<8 hex>"
@@ -435,14 +435,17 @@ data/
 - **Lessons:** a drawn lesson already in the file is dropped rather than re-dated, compared on its text with the bullet and date stripped and case folded, so a recurring failure can't evict distinct lessons under the byte cap (D-047).
 - **Memory search:** a name match returns the file's first `namePreviewLines` (12) lines, gutter-numbered so a line number can become a `#L..` read, then `… N more lines` when there are more. A content hit still reports `<uri>:<line>  <text>` and is not previewed (D-046).
 - **Scheduled jobs:**
-  - `reminders_create` requires the turn scope to have a connector and a channel. Takes `at` (RFC3339 or `in <duration>`) or `cron` (5-field or `@every` / `@hourly` / …, no seconds). Its result names the fire time in local wall-clock terms (`fires 4:49pm PDT today`) followed by the exact instant, because that line is what the user reads under the reply (D-029, D-031).
+  - Every reminder tool needs the turn's person to be a user ID; an unlinked account is refused (D-051). Jobs are read and written only through `store.For(userID)`, and an id owned by someone else behaves like an unknown one: update refuses it, cancel is a no-op.
+  - `reminders_create` requires the turn scope to have a connector and a channel. Takes `at` (RFC3339, an offset-less timestamp read in the user's zone, or `in <duration>`) or `cron` (5-field or `@every` / `@hourly` / …, no seconds). Its result names the fire time in the user's wall-clock terms (`fires 4:49pm PDT today`) followed by the exact instant in their offset, because that line is what the user reads under the reply (D-029, D-055).
+  - A cron runs as `CRON_TZ=<jobs.timezone> <cron>`, where the zone is the user's at creation or at the last cron change, so "9am" stays 9am for them. Legacy imported jobs keep the instance zone they were set in.
   - `reminders_update` changes a pending job in place by id, keeping it the same reminder. Only the fields passed change; `at` and `cron` clear one another. The patch is validated on a copy before the live timer is touched, so a rejected edit leaves the existing reminder running (D-045).
   - `reminders_create` refuses a prompt that is plainly a duplicate of one of the same user's pending jobs — equal once case, punctuation and spacing are ignored, or one wholly contained in the other, above a 10-character floor — and names the clashing id (D-036, D-045).
-  - A fired job emits a `timer` event with the original connector, channel, thread, user, and user name. The content is `[reminder due: <name>] <prompt>`. It runs as an ordinary turn: the directive tells it to do what the note asks before answering, to search memory for the note's words when it needs the background the job record never held, and to say the reminder the way a person would rather than describe the schedule (D-035, D-041). The event ID is `<job>@<unix>`.
+  - A fired job emits a `timer` event with the original connector, channel and thread, the account and its name (so it pings), and `Actor.Person` set to the owning user ID. The content is `[reminder due: <name>] <prompt>`. It runs as an ordinary turn: the directive tells it to do what the note asks before answering, to search memory for the note's words when it needs the background the job record never held, and to say the reminder the way a person would rather than describe the schedule (D-035, D-041). The event ID is `<job>@<unix>`.
   - Pending jobs for the turn's user are pinned as `<reminders>`, derived from the job store on every read and capped at `pendingMax` (10). Nothing is written to memory and nothing is removed on firing (D-041).
   - One-shots are deleted after firing. At boot, one-shots whose time has passed are deleted without running (misfire policy: skip).
-  - A job that comes due while the source is stopped is skipped and left on disk for the misfire policy.
-  - The job file keeps the JSON key `integration` for the connector name, so jobs saved before D-016 still load.
+  - A job that comes due while the source is stopped is skipped and left in the store for the misfire policy.
+  - `status_report`'s `schedules` section and summary show only the asking user's reminders; a turn with no user sees none.
+  - Legacy `data/scheduler/jobs/*.json` files (connector under the JSON key `integration`) are attributed by `(connector, account)` through `user_integrations`. Boot imports them all in one transaction or none, refusing if any can't be attributed; `tobee migrate -dry-run` lists the orphans and `-orphans=skip` leaves them behind. Every file, imported or not, moves to `data/legacy/<timestamp>/scheduler/jobs/` (D-059).
 - **Status:**
   - `status_report` renders `tobee status — window <since> → <now>`, then a `## <reporter>` section for each reporter with Doing / Done / Waiting lines, or `(idle)`.
   - `status_summary` joins each reporter's non-empty sentence, or returns `I've been idle — nothing to report.` Each sentence is first-person and about activity; a reporter with nothing to say returns `""` rather than describing what is connected (D-035).
@@ -467,7 +470,7 @@ Decisions D-051 to D-059 move tobee from a personal bot to a multi-user live ser
 |---|---|---|
 | `users` | `id` | Identity and settings (below). Split into `users` + `user_settings` on the same `id` if it grows too wide (D-056). |
 | `user_integrations` | `id`; unique `(connector, account_id)` | One row per linked connector account: `user_id`, `connector`, `account_id`, `config` (JSON, per connector), `enabled`, `verified_at`. |
-| `jobs` | `id` | Reminders: today's `scheduler.Job` fields plus `user_id`. Replaces `data/scheduler/jobs/*.json`. |
+| `jobs` | `id` | Reminders (built, PWS-112): `user_id`, schedule (`cron` or `at` in unix seconds, `timezone`), `prompt`, the origin address, and the `account` to ping. Replaced `data/scheduler/jobs/*.json`. |
 | `sessions` | `user_id` | The live session (D-028). Replaces `data/sessions/*.json`. |
 | `tasks` | `id` | Pending, in-flight and parked tasks, with `user_id`, `state`, `attempts`, and resume keys. Replaces `data/tasks/`. |
 | `schema_migrations` | `version` | Applied migrations (D-059). |

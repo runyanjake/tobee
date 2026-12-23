@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/runyanjake/tobee/internal/scope"
+	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
 	"github.com/runyanjake/tobee/server/internal/scheduler"
 )
@@ -37,9 +37,9 @@ func New(instructions string, m *scheduler.JobManager) *mcpserver.Server {
 		Description: `Schedule a future prompt to yourself. Exactly one of "at" or "cron" must be set.
 
 - at:   RFC3339 timestamp ("2026-06-26T18:30:00-07:00") OR relative ("in 10m", "in 2h30m") for a one-shot.
-        A clock time the user names ("4:40pm") is local: build it from the now and tz stamped in <context>,
-        and prefer an absolute timestamp with that offset over a duration you worked out in your head.
-- cron: standard 5-field cron expression ("0 9 * * MON-FRI") OR robfig descriptor ("@every 30m", "@hourly", "@daily").
+        A clock time the user names ("4:40pm") is in their time zone: build it from the now and tz stamped in <context>,
+        and prefer an absolute timestamp over a duration you worked out in your head. A timestamp without an offset is read in the user's time zone.
+- cron: standard 5-field cron expression ("0 9 * * MON-FRI") OR robfig descriptor ("@every 30m", "@hourly", "@daily"), read in the user's time zone.
 
 When the time arrives the "prompt" text comes back to you as a new message on the same channel, prefixed with "[reminder due: <name>]" — at that point you say it to the user, you don't describe the schedule. Use this for reminders, follow-ups, and periodic checks. Returns the job id — keep it if you may want to change or cancel it.
 
@@ -48,7 +48,7 @@ Only for something new. To move, reword or reschedule a reminder that already ex
 			"type": "object",
 			"properties": {
 				"prompt": {"type": "string", "description": "The note that comes back to you when the time arrives. For a reminder, write what the user needs to hear (\"leave for basketball with Damian\"); for a task, write the directive (\"check the deploy status and report back\"). Not a confirmation — you are writing to your future self, not to the user."},
-				"at":     {"type": "string", "description": "RFC3339 absolute time or \"in <duration>\". Mutually exclusive with cron."},
+				"at":     {"type": "string", "description": "RFC3339 absolute time (without an offset it is the user's time zone) or \"in <duration>\". Mutually exclusive with cron."},
 				"cron":   {"type": "string", "description": "Cron expression for recurring fires. Mutually exclusive with at."},
 				"name":   {"type": "string", "description": "Optional short label used in logs and the fire marker."}
 			},
@@ -114,41 +114,40 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", fmt.Errorf("invalid args: %w", err)
 		}
-		s, ok := scope.From(ctx)
-		if !ok || s.Connector == "" || s.Channel == "" {
+		s, userID, err := owner(ctx)
+		if err != nil {
+			return "", err
+		}
+		if s.Connector == "" || s.Channel == "" {
 			return "", fmt.Errorf(`reminders_create unavailable: no originating channel attached to this turn`)
 		}
+		loc := m.Zone(ctx, userID)
 
 		j := scheduler.Job{
-			Name:      strings.TrimSpace(in.Name),
-			Prompt:    in.Prompt,
-			Cron:      strings.TrimSpace(in.Cron),
-			Connector: s.Connector,
-			Channel:   s.Channel,
-			Thread:    s.Thread,
-			User:      s.User,
-			UserName:  s.UserName,
+			UserID:      userID,
+			Name:        strings.TrimSpace(in.Name),
+			Prompt:      in.Prompt,
+			Cron:        strings.TrimSpace(in.Cron),
+			Connector:   s.Connector,
+			Channel:     s.Channel,
+			Thread:      s.Thread,
+			Account:     s.User,
+			AccountName: s.UserName,
 		}
 		if strings.TrimSpace(in.At) != "" {
-			t, err := parseAt(in.At)
+			t, err := parseAt(in.At, loc)
 			if err != nil {
 				return "", err
 			}
 			j.At = t
 		}
 
-		if s.User != "" {
-			if clash, ok := duplicatePending(m.ForUser(s.User), j.Prompt); ok {
-				when := clash.Cron
-				if when == "" {
-					when = scheduler.FormatWhen(clash.At)
-				}
-				return "", fmt.Errorf("%s already covers that (%s, %q). Change that one with reminders_update, or cancel it first — a second reminder would fire as well",
-					clash.ID, when, clash.Prompt)
-			}
+		if clash, ok := duplicatePending(m.ForUser(userID), j.Prompt); ok {
+			return "", fmt.Errorf("%s already covers that (%s, %q). Change that one with reminders_update, or cancel it first — a second reminder would fire as well",
+				clash.ID, describeWhen(clash, loc), clash.Prompt)
 		}
 
-		created, err := m.Create(j)
+		created, err := m.Create(ctx, j)
 		if err != nil {
 			return "", err
 		}
@@ -157,12 +156,12 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 			return fmt.Sprintf("scheduled %s (cron %s)", created.ID, created.Cron), nil
 		}
 		return fmt.Sprintf("scheduled %s (fires %s, %s)", created.ID,
-			scheduler.FormatWhen(created.At), created.At.Format(time.RFC3339)), nil
+			scheduler.FormatWhen(created.At, loc), created.At.In(loc).Format(time.RFC3339)), nil
 	}
 }
 
 func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
-	return func(_ context.Context, args json.RawMessage) (string, error) {
+	return func(ctx context.Context, args json.RawMessage) (string, error) {
 		// Pointers tell "not passed" from empty, so moving a time doesn't blank
 		// the prompt.
 		var in struct {
@@ -185,9 +184,15 @@ func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 			return "", fmt.Errorf(`pass "at" or "cron", not both: a reminder is either one-shot or recurring`)
 		}
 
+		_, userID, err := owner(ctx)
+		if err != nil {
+			return "", err
+		}
+		loc := m.Zone(ctx, userID)
+
 		var p scheduler.JobPatch
 		if hasAt {
-			t, err := parseAt(*in.At)
+			t, err := parseAt(*in.At, loc)
 			if err != nil {
 				return "", err
 			}
@@ -206,7 +211,7 @@ func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 			return "", fmt.Errorf("nothing to change: pass at, cron, prompt or name")
 		}
 
-		updated, err := m.Update(id, p)
+		updated, err := m.Update(ctx, userID, id, p)
 		if err != nil {
 			return "", err
 		}
@@ -214,7 +219,7 @@ func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 			return fmt.Sprintf("updated %s (cron %s)", updated.ID, updated.Cron), nil
 		}
 		return fmt.Sprintf("updated %s (now fires %s, %s)", updated.ID,
-			scheduler.FormatWhen(updated.At), updated.At.Format(time.RFC3339)), nil
+			scheduler.FormatWhen(updated.At, loc), updated.At.In(loc).Format(time.RFC3339)), nil
 	}
 }
 
@@ -255,7 +260,7 @@ func normalizePrompt(s string) string {
 }
 
 func cancelHandler(m *scheduler.JobManager) mcpserver.Handler {
-	return func(_ context.Context, args json.RawMessage) (string, error) {
+	return func(ctx context.Context, args json.RawMessage) (string, error) {
 		var in struct {
 			ID string `json:"id"`
 		}
@@ -265,7 +270,11 @@ func cancelHandler(m *scheduler.JobManager) mcpserver.Handler {
 		if in.ID == "" {
 			return "", fmt.Errorf("id is required")
 		}
-		if err := m.Cancel(in.ID); err != nil {
+		_, userID, err := owner(ctx)
+		if err != nil {
+			return "", err
+		}
+		if err := m.Cancel(ctx, userID, in.ID); err != nil {
 			return "", err
 		}
 		return "cancelled " + in.ID, nil
@@ -273,18 +282,19 @@ func cancelHandler(m *scheduler.JobManager) mcpserver.Handler {
 }
 
 func listHandler(m *scheduler.JobManager) mcpserver.Handler {
-	return func(_ context.Context, _ json.RawMessage) (string, error) {
-		jobs := m.List()
+	return func(ctx context.Context, _ json.RawMessage) (string, error) {
+		_, userID, err := owner(ctx)
+		if err != nil {
+			return "", err
+		}
+		jobs := m.ForUser(userID)
 		if len(jobs) == 0 {
 			return "(no scheduled jobs)", nil
 		}
-		sort.Slice(jobs, func(i, k int) bool { return jobs[i].CreatedAt.Before(jobs[k].CreatedAt) })
+		loc := m.Zone(ctx, userID)
 		var sb strings.Builder
 		for _, j := range jobs {
-			when := j.Cron
-			if when == "" {
-				when = scheduler.FormatWhen(j.At)
-			}
+			when := describeWhen(j, loc)
 			label := j.Name
 			if label == "" {
 				label = "-"
@@ -295,7 +305,24 @@ func listHandler(m *scheduler.JobManager) mcpserver.Handler {
 	}
 }
 
-func parseAt(s string) (time.Time, error) {
+func owner(ctx context.Context) (scope.UserScope, string, error) {
+	s, ok := scope.From(ctx)
+	if !ok || !users.IsUserID(s.Person) {
+		return s, "", fmt.Errorf("reminders unavailable: this account isn't linked to a tobee user")
+	}
+	return s, s.Person, nil
+}
+
+func describeWhen(j scheduler.Job, loc *time.Location) string {
+	if j.IsRecurring() {
+		return j.Cron
+	}
+	return scheduler.FormatWhen(j.At, loc)
+}
+
+var localLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"}
+
+func parseAt(s string, loc *time.Location) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if rest, ok := strings.CutPrefix(s, "in "); ok {
 		d, err := time.ParseDuration(strings.TrimSpace(rest))
@@ -304,23 +331,28 @@ func parseAt(s string) (time.Time, error) {
 		}
 		return time.Now().Add(d), nil
 	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("invalid time %q (expected RFC3339 or \"in <duration>\"): %w", s, err)
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
 	}
-	return t, nil
+	for _, layout := range localLayouts {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid time %q (expected RFC3339 or \"in <duration>\")", s)
 }
 
 func readPending(m *scheduler.JobManager) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		s, ok := scope.From(ctx)
-		if !ok || !s.HasUser() {
+		_, userID, err := owner(ctx)
+		if err != nil {
 			return "", nil
 		}
-		jobs := m.ForUser(s.User)
+		jobs := m.ForUser(userID)
 		if len(jobs) == 0 {
 			return "", nil
 		}
+		loc := m.Zone(ctx, userID)
 		var b strings.Builder
 		b.WriteString("<reminders>\nWaiting to fire. When one does, it arrives as a message to you.\n")
 		for i, j := range jobs {
@@ -328,10 +360,7 @@ func readPending(m *scheduler.JobManager) func(context.Context) (string, error) 
 				fmt.Fprintf(&b, "…and %d more\n", len(jobs)-pendingMax)
 				break
 			}
-			when := j.Cron
-			if when == "" {
-				when = scheduler.FormatWhen(j.At)
-			}
+			when := describeWhen(j, loc)
 			name := j.Name
 			if name == "" {
 				name = j.ID

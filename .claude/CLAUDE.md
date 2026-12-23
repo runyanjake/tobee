@@ -28,7 +28,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | Path | Purpose |
 |---|---|
 | `server/` | The agent and its infrastructure: code, prompts, `Dockerfile`, the compose files that start the agent, the LLM sidecar and the persistent data volume (`docker-compose.yml` dev, `docker-compose.ollama.yml` / `docker-compose.llamacpp.yml` prod), `Jenkinsfile`, `.env.example`, `.env.prod.example`. |
-| `server/cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. |
+| `server/cmd/tobee/` | `main.go`: env parsing and wiring only. `user.go`: the `tobee user …` command. `migrate.go`: `tobee migrate` (legacy job files). |
 | `server/internal/ingest/` | `Source` interface and `Engine`: supervision, dedup, allowlists. |
 | `server/internal/taskqueue/` | Durable task queue and parked tasks under `data/tasks/`. |
 | `server/internal/agent/` | `Runtime`, `Strategy`, `Loop` (the ReAct agent loop with `reply` and `plan` tools), context builder, state templates. |
@@ -39,7 +39,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `server/internal/linking/` | `Confirmer`: the `Linker` each connector runs on inbound messages to confirm a one-time link code (D-065). |
 | `server/internal/delivery/` | `Router` from connector name to `Channel` / `Editor` / `Reactor`. |
 | `server/internal/llm/` | `Model` interface (`Decide`: choose one tool), message types. `openai/`: the OpenAI-compatible provider (structured output, schema sanitizer, tool menu). |
-| `server/internal/scheduler/` | `JobManager`: model-created jobs, an ingest source. |
+| `server/internal/scheduler/` | `JobManager`: model-created jobs (the `jobs` table, per user), an ingest source; the one-off import of legacy job files. |
 | `server/internal/abilities/` | `Reporter` contract and registry behind the `status_*` tools. |
 | `server/internal/workspace/` | Parses `WORKSPACE_AREA_*` env vars into sandboxed areas. |
 | `server/internal/session/` | Per-person conversation sessions: history, idle expiry, transcripts (D-028). |
@@ -48,11 +48,11 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `server/prompts/system/` | System prompt fragments, served as pinned resources by the `system` server in filename order (D-024). |
 | `server/prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
 | `server/prompts/state/` | `turn.md`: the one directive appended after the user's message. |
-| `server/data/` | Dev runtime state (gitignored): `tobee.db`, `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. Prod mounts `/pwspool/software/tobee` here instead. |
+| `server/data/` | Dev runtime state (gitignored): `tobee.db`, `memory/`, `tasks/`, `sessions/`, `legacy/` (moved-aside files from migrations). Prod mounts `/pwspool/software/tobee` here instead. |
 | `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
 | `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
-| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
+| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `web_sessions`, `jobs`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
 | `internal/users/` | Shared. User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
 | `internal/scope/`, `internal/event/` | Shared. Per-turn user/channel scope (on `context.Context` and in MCP `_meta`); `Event`, `Address`, `Actor`, resume keys. |
@@ -105,6 +105,11 @@ cd server && go run ./cmd/tobee user link jake@example.com discord 2643018202586
 cd server && go run ./cmd/tobee user email jake jake@example.com   # give a pre-D-064 user an email to sign in with
 cd server && go run ./cmd/tobee user list
 cd server && go run ./cmd/tobee user disable jake@example.com   # or enable
+
+# Legacy reminder files (data/scheduler/jobs/*.json) are imported at boot unless one
+# can't be attributed to a user; then boot logs the error and leaves them all in place (D-059):
+cd server && go run ./cmd/tobee migrate -dry-run         # list what would be imported and every orphan
+cd server && go run ./cmd/tobee migrate -orphans=skip    # import the rest; every file moves to data/legacy/<ts>/
 
 # Settings web app (web/): http://localhost:8080. Point it at the agent's data.
 DATA_DIR=server/data WEB_ADDR=:8080 go run ./web/cmd/tobee-web
@@ -208,7 +213,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 - LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-050).
 - `.env` is the config surface. New agent variables go in `server/.env.example` with a one-line comment and are read in `server/cmd/tobee/main.go`. Anything the prod deploy needs also goes in `server/.env.prod.example` and `server/Jenkinsfile`'s rendered env file. Web app variables go in `web/.env.example`, `web/cmd/tobee-web/main.go` and `web/Jenkinsfile`.
 - Infrastructure the app runs on (containers, the LLM sidecar, data volumes, and any future database or cache service) is defined in `server/`'s compose files. The web app's compose file only starts the web app and mounts the same data directory.
-- One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
+- `TZ` pins `time.Local` at boot and is the zone for logs and the default for new users (D-031). Times a person reads are in their own zone: `<context>`, reminder confirmations, lists and reports go through `users.Directory.Location` / `scheduler.JobManager.Zone`, never `.Local()` or `.UTC()` (D-055).
 - Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
 - A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/internal/site/templates/settings.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
 - The two services deploy independently and in any order, and whichever boots first runs pending migrations. A migration must therefore be additive (new tables, or new columns with defaults), so the service still on the older build keeps working until it redeploys. Never rename or drop a column in the same release that stops using it.
