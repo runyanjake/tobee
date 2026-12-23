@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,9 @@ type Config struct {
 	SignupCode string
 
 	TrustProxy bool
+
+	// Public application ID, not a secret; empty hides the install link.
+	DiscordApplicationID string
 }
 
 type Server struct {
@@ -74,6 +78,9 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /settings/password", s.authed(s.setPassword))
 	s.mux.HandleFunc("POST /settings/link", s.authed(s.startLink))
 	s.mux.HandleFunc("POST /settings/integrations/{iid}/delete", s.authed(s.unlink))
+	s.mux.HandleFunc("POST /settings/integrations/discord/channels", s.authed(s.addChannel))
+	s.mux.HandleFunc("POST /settings/integrations/discord/channels/{cid}/delete", s.authed(s.removeChannel))
+	s.mux.HandleFunc("POST /settings/features/{key}", s.authed(s.setFeature))
 	s.mux.HandleFunc("POST /settings/delete", s.authed(s.deleteAccount))
 	return s, nil
 }
@@ -278,9 +285,13 @@ func (s *Server) showPage(page string) authedHandler {
 // Only these fixed messages can be shown after a redirect, so nothing from the
 // query string is echoed into the page.
 var notices = map[string]string{
-	"welcome":  "Welcome to tobee. Your account is ready.",
-	"saved":    "Settings saved. tobee uses them from your next message.",
-	"unlinked": "Account unlinked.",
+	"welcome":         "Welcome to tobee. Your account is ready.",
+	"saved":           "Settings saved. tobee uses them from your next message.",
+	"unlinked":        "Account unlinked.",
+	"feature_on":      "Feature turned on. tobee uses it from your next message.",
+	"feature_off":     "Feature turned off. tobee stops using it from your next message.",
+	"channel_added":   "Channel added.",
+	"channel_removed": "Channel removed.",
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, page string, code int, msg string, form *store.Settings) {
@@ -299,7 +310,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request
 // Each settings page loads only what it shows.
 func (s *Server) settingsData(r *http.Request, rq request, page string) (map[string]any, error) {
 	data := map[string]any{"Me": rq.me, "CSRF": rq.csrf, "Notice": notices[r.URL.Query().Get("ok")]}
-	if page != pageUser && page != pageIntegrations {
+	if page == pageGeneral {
 		return data, nil
 	}
 	h := s.cfg.Users.DB.For(rq.me.ID)
@@ -308,15 +319,48 @@ func (s *Server) settingsData(r *http.Request, rq request, page string) (map[str
 		return nil, err
 	}
 	data["User"] = &u
-	if page == pageIntegrations {
+	switch page {
+	case pageFeatures:
+		data["Features"] = featureRows(u)
+	case pageIntegrations:
 		if data["Links"], err = h.Integrations(r.Context()); err != nil {
+			return nil, err
+		}
+		if data["Channels"], err = h.DiscordChannels(r.Context()); err != nil {
 			return nil, err
 		}
 		if exp, ok := s.cfg.Users.PendingLink(r.Context(), u.ID); ok {
 			data["PendingUntil"] = exp.In(users.Location(u, time.Local))
 		}
+		data["DiscordOn"] = users.Enabled(u, "discord")
+		data["InstallURL"] = discordInstallURL(s.cfg.DiscordApplicationID)
 	}
 	return data, nil
+}
+
+type featureRow struct {
+	users.Feature
+	On bool
+}
+
+func featureRows(u store.User) []featureRow {
+	rows := make([]featureRow, len(users.Features))
+	for i, f := range users.Features {
+		rows[i] = featureRow{f, users.Enabled(u, f.Key)}
+	}
+	return rows
+}
+
+// Least privilege for what the bot calls: View Channels 1024, Send Messages 2048,
+// Add Reactions 64, Read Message History 65536, Send Messages in Threads 274877906944.
+const discordInstallPermissions = "274877975616"
+
+func discordInstallURL(appID string) string {
+	if appID == "" {
+		return ""
+	}
+	return "https://discord.com/oauth2/authorize?client_id=" + url.QueryEscape(appID) +
+		"&scope=bot&permissions=" + discordInstallPermissions
 }
 
 // The code is shown only in this response: it is stored hashed, and a redirect
@@ -382,6 +426,49 @@ func (s *Server) unlink(w http.ResponseWriter, r *http.Request, rq request) {
 		return
 	}
 	http.Redirect(w, r, "/settings/integrations?ok=unlinked", http.StatusSeeOther)
+}
+
+func (s *Server) setFeature(w http.ResponseWriter, r *http.Request, rq request) {
+	key := r.PathValue("key")
+	if _, ok := users.FeatureByKey(key); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	on := r.PostFormValue("enabled") == "on"
+	if err := s.cfg.Users.SetFeature(r.Context(), rq.me.ID, key, on); err != nil {
+		s.settingsPage(w, r, rq, pageFeatures, statusFor(err), userError(err), nil)
+		return
+	}
+	ok := "feature_off"
+	if on {
+		ok = "feature_on"
+	}
+	http.Redirect(w, r, "/settings/features?ok="+ok, http.StatusSeeOther)
+}
+
+func (s *Server) addChannel(w http.ResponseWriter, r *http.Request, rq request) {
+	channelID, label := r.PostFormValue("channel_id"), r.PostFormValue("label")
+	_, err := s.cfg.Users.AddDiscordChannel(r.Context(), rq.me.ID, channelID, label)
+	if err == nil {
+		http.Redirect(w, r, "/settings/integrations?ok=channel_added", http.StatusSeeOther)
+		return
+	}
+	data, derr := s.settingsData(r, rq, pageIntegrations)
+	if derr != nil {
+		s.fail(w, derr)
+		return
+	}
+	data["Error"], data["ChannelID"], data["Label"] = userError(err), channelID, label
+	s.render(w, statusFor(err), pageIntegrations, data)
+}
+
+func (s *Server) removeChannel(w http.ResponseWriter, r *http.Request, rq request) {
+	cid, _ := strconv.ParseInt(r.PathValue("cid"), 10, 64)
+	if err := s.cfg.Users.RemoveDiscordChannel(r.Context(), rq.me.ID, cid); err != nil {
+		s.settingsPage(w, r, rq, pageIntegrations, statusFor(err), userError(err), nil)
+		return
+	}
+	http.Redirect(w, r, "/settings/integrations?ok=channel_removed", http.StatusSeeOther)
 }
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, rq request) {

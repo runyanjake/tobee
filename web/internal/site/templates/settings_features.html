@@ -1,5 +1,27 @@
 {{define "content"}}
 {{template "subnav" .}}
 <h1>{{.Title}}</h1>
-<p class="hint">No features yet.</p>
+<p class="hint">Turn off a feature and tobee stops using it for you, both for messages it receives and ones it sends.</p>
+<table class="features">
+  <thead><tr><th>Feature</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {{range .Features}}
+    <tr>
+      <td><strong>{{.Name}}</strong><br><span class="hint">{{.Description}}</span></td>
+      {{if .Available}}
+      <td>{{if .On}}On{{else}}Off{{end}}</td>
+      <td>
+        <form method="post" action="/settings/features/{{.Key}}" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="enabled" value="{{if .On}}off{{else}}on{{end}}">
+          <button type="submit"{{if .On}} class="secondary"{{end}}>{{if .On}}Turn off{{else}}Turn on{{end}}</button>
+        </form>
+      </td>
+      {{else}}
+      <td colspan="2"><span class="hint">Coming soon</span></td>
+      {{end}}
+    </tr>
+  {{end}}
+  </tbody>
+</table>
 {{end}}

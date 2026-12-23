@@ -28,3 +28,7 @@ th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(-
 .error { color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: .5rem .75rem; }
 .notice { color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: .5rem .75rem; }
 .danger-zone { border-color: var(--danger); }
+h3 { margin-top: 1.25rem; font-size: 1rem; }
+button.secondary { background: var(--muted); }
+.steps { padding-left: 1.25rem; display: grid; gap: .4rem; }
+.steps a { margin-left: .25rem; }

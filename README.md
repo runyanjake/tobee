@@ -185,6 +185,16 @@ cp web/.env.example web/.env.web
 docker compose -f web/docker-compose.yml up -d --build     # https://tobee.whitney.rip via Traefik (needs the `traefik` network)
 ```
 
+The web app reads its variables from `web/.env.web` (see `web/.env.example`). One of them belongs to Discord: `DISCORD_APPLICATION_ID` (optional, not a secret) is the bot's public application ID. When it is set, Integrations shows an **Add tobee to a Discord server** link (`https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=274877975616`: View Channels, Send Messages, Add Reactions, Read Message History, Send Messages in Threads). When it is unset, users are told to ask the operator to add tobee to their server. Jenkins passes it through from the job environment.
+
+Users turn features on and off under **Features** (Discord is on by default; Email is "coming soon"), and list the server channels tobee may answer them in under **Integrations**. DMs need no channel.
+
+One-time operator setup for other people's servers, in the Discord Developer Portal:
+
+1. Turn on **Public Bot** (Bot page), so people other than the owner can install it.
+2. Keep the **Message Content** privileged intent on. Bots in fewer than 100 servers need no verification for it.
+3. Copy the **Application ID** (General Information) into `DISCORD_APPLICATION_ID` for tobee-web (`web/.env.web`, or the web Jenkins job's environment) and redeploy the web app.
+
 Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential. The app is served at https://tobee.whitney.rip by the host's Traefik: the container joins the external `traefik` network and carries the router labels, and publishes no host port.
 
 ### Common operations
