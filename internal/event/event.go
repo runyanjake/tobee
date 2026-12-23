@@ -37,6 +37,9 @@ type Event struct {
 
 	Content  string    `json:"content"`
 	Received time.Time `json:"received"`
+
+	// Shared-space channel IDs the message was said in: the channel, plus its parent for a thread. Empty for a DM or a non-connector event.
+	Rooms []string `json:"rooms,omitempty"`
 }
 
 func ReplyKey(addr Address, msgID string) string {

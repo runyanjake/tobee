@@ -23,13 +23,11 @@ import (
 const Name = "discord"
 
 type Config struct {
-	Token     string
-	ChannelID string
+	Token string
 }
 
 type Bot struct {
-	session   *discordgo.Session
-	channelID string
+	session *discordgo.Session
 
 	emitMu sync.RWMutex
 	emit   ingest.Emit
@@ -81,12 +79,11 @@ func New(cfg Config) (*Bot, error) {
 	session.Identify.Intents = discordgo.IntentsAllWithoutPrivileged | discordgo.IntentMessageContent
 
 	b := &Bot{
-		session:   session,
-		channelID: cfg.ChannelID,
-		names:     make(map[string]string),
-		roles:     make(map[string]map[string]bool),
-		chans:     make(map[string]channelInfo),
-		rxLog:     make([]rxEvent, rxRingSize),
+		session: session,
+		names:   make(map[string]string),
+		roles:   make(map[string]map[string]bool),
+		chans:   make(map[string]channelInfo),
+		rxLog:   make([]rxEvent, rxRingSize),
 	}
 	session.AddHandler(b.onReady)
 	session.AddHandler(b.onMessageCreate)
@@ -128,22 +125,14 @@ func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
 	b.statsMu.Unlock()
 	b.remember(r.User)
 	slog.Info("discord: ready", "user", r.User.Username, "guilds", len(r.Guilds))
-	if b.channelID != "" {
-		slog.Info("discord: listening on channel", "id", b.channelID)
-	} else {
-		slog.Info("discord: listening on all channels")
-	}
 }
 
 func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if m.Author == nil || m.Author.Bot || m.Author.ID == s.State.User.ID {
 		return
 	}
-	// Ahead of the scope check so a code posted anywhere is still revoked.
+	// Ahead of emit: a link code never reaches admission, which would drop an unlinked sender.
 	if b.handleLinkCode(s, m) {
-		return
-	}
-	if !b.inScope(s, m) {
 		return
 	}
 
@@ -194,6 +183,7 @@ func (b *Bot) onMessageCreate(s *discordgo.Session, m *discordgo.MessageCreate) 
 		MessageID: m.ID,
 		Content:   content,
 		Received:  time.Now(),
+		Rooms:     b.rooms(s, m),
 	}
 	if ref := m.ReferencedMessage; ref != nil && ref.Author != nil && ref.Author.ID == s.State.User.ID {
 		ev.InReplyTo = ref.ID
@@ -208,9 +198,6 @@ func (b *Bot) handleLinkCode(s *discordgo.Session, m *discordgo.MessageCreate) b
 	reply, ok := b.link(context.Background(), m.Author.ID, m.Content, m.GuildID == "")
 	if !ok {
 		return false
-	}
-	if !b.inScope(s, m) {
-		return true
 	}
 	if _, err := b.Send(context.Background(), event.Address{Connector: Name, Channel: m.ChannelID}, reply); err != nil {
 		slog.Warn("discord: link reply failed", "channel", m.ChannelID, "err", err)
@@ -327,12 +314,15 @@ func (b *Bot) inOwnThread(s *discordgo.Session, channelID, selfID string) bool {
 	return info.isThread && info.botIn
 }
 
-func (b *Bot) inScope(s *discordgo.Session, m *discordgo.MessageCreate) bool {
-	if b.channelID == "" || m.GuildID == "" || m.ChannelID == b.channelID {
-		return true
+func (b *Bot) rooms(s *discordgo.Session, m *discordgo.MessageCreate) []string {
+	if m.GuildID == "" {
+		return nil
 	}
-	info := b.channelInfo(s, m.ChannelID, s.State.User.ID)
-	return info.isThread && info.parentID == b.channelID
+	rooms := []string{m.ChannelID}
+	if info := b.channelInfo(s, m.ChannelID, s.State.User.ID); info.isThread && info.parentID != "" {
+		rooms = append(rooms, info.parentID)
+	}
+	return rooms
 }
 
 func (b *Bot) channelInfo(s *discordgo.Session, channelID, selfID string) channelInfo {

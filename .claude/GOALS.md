@@ -3,7 +3,7 @@
 ## Core Capabilities
 
 - **Take input from many sources.** Discord messages, email to an agent-owned inbox, its own scheduled jobs, and change notifications from trusted MCP servers all arrive as events in one durable task queue (D-016). Sources can be added or removed without touching the agent.
-- **Chat through Discord.** Answers every DM, and in a guild when mentioned (user or a role it holds), replied to, named as a whole word ("tobee, …"), or in a thread it is already in (D-032). `DISCORD_CHANNEL_ID` narrows which guild channel it listens to (its threads included); `DISCORD_ALLOWED_USERS` narrows who it answers.
+- **Chat through Discord.** Answers every DM, and in a guild when mentioned (user or a role it holds), replied to, named as a whole word ("tobee, …"), or in a thread it is already in (D-032). In a server it answers only a linked user, in a channel that user added in settings (its threads included); `DISCORD_ALLOWED_USERS` narrows who it answers.
 - **Handle email.** Polls an IMAP inbox for mail from allowlisted senders and replies in-thread over SMTP.
 - **Act with tools in one loop.** Calls one tool at a time until it can reply. Greetings and small talk are one call. Multi-step work gets a live checklist where the channel supports edits (D-025).
 - **Use any MCP server.** Built-in tools are MCP servers; external servers connect over stdio or HTTP with env config only. The model sees one catalog (D-015). External servers are untrusted by default (D-020).
