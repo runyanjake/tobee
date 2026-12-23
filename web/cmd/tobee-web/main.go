@@ -39,6 +39,8 @@ func main() {
 
 		SignupDisabled: strings.EqualFold(os.Getenv("WEB_SIGNUP"), "false"),
 		SignupCode:     os.Getenv("WEB_SIGNUP_CODE"),
+
+		TrustProxy: strings.EqualFold(os.Getenv("WEB_TRUST_PROXY"), "true"),
 	})
 	if err != nil {
 		fatal("web: init failed", err)

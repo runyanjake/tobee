@@ -24,6 +24,7 @@ type site struct {
 	t   *testing.T
 	srv *httptest.Server
 	svc *users.Service
+	app *Server
 }
 
 func newSite(t *testing.T) *site { return newSiteWith(t, Config{}) }
@@ -45,7 +46,7 @@ func newSiteWith(t *testing.T, cfg Config) *site {
 	}
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
-	return &site{t: t, srv: srv, svc: svc}
+	return &site{t: t, srv: srv, svc: svc, app: s}
 }
 
 func email(name string) string { return name + "@example.com" }
