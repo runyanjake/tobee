@@ -84,6 +84,8 @@ func New() *Host {
 	}
 	h.client = mcp.NewClient(&mcp.Implementation{Name: "tobee", Version: "1"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(ctx context.Context, req *mcp.ToolListChangedRequest) {
+			// Handlers run on the session's read loop; refreshing inline would
+			// deadlock waiting for our own tools/list response.
 			go h.refreshSession(context.Background(), req.Session)
 		},
 		ResourceListChangedHandler: func(ctx context.Context, req *mcp.ResourceListChangedRequest) {
@@ -340,6 +342,8 @@ func (h *Host) Servers() []ServerInfo {
 			Tools:   append([]string(nil), h.byServer[name]...),
 		}
 
+		// Untrusted instructions would put third-party text in the system prompt,
+		// the most privileged place for a prompt injection.
 		if c.opts.Trusted {
 			info.Instructions = c.instructions
 		}

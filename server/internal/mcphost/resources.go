@@ -128,6 +128,7 @@ func (h *Host) Pinned(ctx context.Context) ([]Pinned, error) {
 	return out, nil
 }
 
+// A #L fragment is applied here and never sent on: MCP has no range parameter.
 func (h *Host) ReadResource(ctx context.Context, uri string) (string, error) {
 	base, ranges, err := cutRanges(uri)
 	if err != nil {

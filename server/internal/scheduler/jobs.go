@@ -159,6 +159,8 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 		return Job{}, fmt.Errorf("jobs: no reminder with id %q", id)
 	}
 
+	// Validate a patched copy first, so a bad change leaves the existing reminder
+	// running.
 	next := j
 	if p.Prompt != nil {
 		next.Prompt = strings.TrimSpace(*p.Prompt)
@@ -188,6 +190,7 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	return next, nil
 }
 
+// An unknown id is not an error: it may have raced a one-shot's self-cleanup.
 func (m *JobManager) Cancel(id string) error {
 	m.mu.Lock()
 	e, ok := m.entries[id]

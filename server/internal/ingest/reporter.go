@@ -55,13 +55,6 @@ func (r engineReporter) Render(_ context.Context, _ time.Time) (string, string) 
 	return full.String(), summary
 }
 
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
 func isAre(n int) string {
 	if n == 1 {
 		return "is"

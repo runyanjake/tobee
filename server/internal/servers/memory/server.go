@@ -202,6 +202,8 @@ func readableRoots(ctx context.Context, scopeArg string) ([]scopedRoot, error) {
 	}
 }
 
+// sandboxfs only confines to the whole memory tree, so "../<other user>" must be
+// stopped here.
 func joinScope(root scopedRoot, p string) (string, error) {
 	p = strings.TrimPrefix(p, "/")
 	if p == "" {
@@ -773,6 +775,8 @@ func reservedRel(rel string) bool {
 	return rel == reservedDir || strings.HasPrefix(rel, reservedDir+"/")
 }
 
+// The reserved area is written by code only; no tool may rewrite the session
+// record or lessons.
 func checkWritable(root scopedRoot, full string) error {
 	rel := strings.TrimPrefix(strings.TrimPrefix(full, root.Dir), "/")
 	if reservedRel(rel) {

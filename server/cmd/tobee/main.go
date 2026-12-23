@@ -64,6 +64,7 @@ func main() {
 		fatal("memory: init failed", err)
 	}
 
+	// Checked at boot: a missing or BusyBox grep would otherwise fail mid-turn.
 	sandboxfs.GrepBin = envOr("GREP_BIN", "grep")
 	if err := sandboxfs.CheckGrep(); err != nil {
 		fatal("memory: grep unavailable", err)
@@ -97,6 +98,7 @@ func main() {
 		fatal("identity: config", err)
 	}
 
+	// Runs before the session store opens, so imported sessions load under their user.
 	if err := userimport.Import(ctx, userSvc, people, dataDir+"/sessions"); err != nil {
 		slog.Error("users: identity import incomplete", "err", err)
 	}
@@ -218,6 +220,7 @@ func main() {
 		fatal("session: open failed", err)
 	}
 
+	// Reflection calls the model, so it runs from the session sweep, outside every lock.
 	sessions.OnArchived(reflector.Reflect)
 	slog.Info("session: limits", "context_tokens", window.ContextTokens,
 		"history_bytes", window.HistoryBytes(), "live_bytes", window.PromptBytes())
@@ -314,6 +317,8 @@ func setupLogging() {
 	telemetry.SetContentLimit(mustInt("LOG_CONTENT_LIMIT", 4000))
 }
 
+// The container has no zone of its own; without TZ every time the model reads or
+// writes is UTC.
 func setupTimezone() {
 	name := strings.TrimSpace(os.Getenv("TZ"))
 	if name == "" {

@@ -26,6 +26,8 @@ func NewFS(root string, maxFileSize int64) (*FS, error) {
 	return &FS{Root: abs, MaxFileSize: maxFileSize}, nil
 }
 
+// Security boundary: rejects absolute, volume-qualified and ..-escaping paths, so
+// model input never leaves Root.
 func (m *FS) resolve(rel string) (string, error) {
 	if rel == "" {
 		return "", errors.New("empty path")
@@ -34,6 +36,7 @@ func (m *FS) resolve(rel string) (string, error) {
 		return "", fmt.Errorf("absolute paths not allowed: %q", rel)
 	}
 
+	// Windows volume paths (C:foo) are not absolute but still escape.
 	if vol := filepath.VolumeName(rel); vol != "" {
 		return "", fmt.Errorf("volume-qualified paths not allowed: %q", rel)
 	}
@@ -140,6 +143,7 @@ func (m *FS) List(relDir string) ([]string, error) {
 	return files, nil
 }
 
+// Directories are refused so a model-chosen path can never remove a subtree.
 func (m *FS) Delete(rel string) error {
 	abs, err := m.resolve(rel)
 	if err != nil {

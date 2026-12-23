@@ -47,6 +47,7 @@ func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event, loc 
 		}
 	}
 
+	// The model has no clock, and needs the zone to convert a user's local times.
 	now := b.now()
 	if loc != nil {
 		now = now.In(loc)
@@ -72,6 +73,7 @@ func (b *ContextBuilder) ComposeSystem(ctx context.Context, ev event.Event, loc 
 	return sb.String()
 }
 
+// Untrusted servers get only a name and tool list, never their instructions.
 func renderServers(servers []mcphost.ServerInfo) string {
 	var sb strings.Builder
 	for _, s := range servers {

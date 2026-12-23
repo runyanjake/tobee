@@ -41,6 +41,7 @@ func (msg message) event() event.Event {
 	}
 }
 
+// Mail from other senders is left unread and never parsed.
 func (m *Mailbox) poll() ([]message, error) {
 	c, err := m.dial()
 	if err != nil {

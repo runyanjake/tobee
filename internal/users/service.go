@@ -124,6 +124,8 @@ func (s *Service) Delete(ctx context.Context, userID string) error {
 	return nil
 }
 
+// Backend only until linking is verified (PWS-111): an unverified self-link would
+// let anyone claim another person's account and its memory.
 func (s *Service) Link(ctx context.Context, userID, connector, account string) (store.Integration, error) {
 	in, err := s.DB.Admin().Link(ctx, userID, connector, account)
 	if err != nil {
@@ -150,6 +152,7 @@ func (s *Service) SetPassword(ctx context.Context, userID, password string) erro
 	return s.DB.For(userID).SetPasswordHash(ctx, hash)
 }
 
+// A disabled user, an unknown login and a wrong password fail the same way.
 func (s *Service) Authenticate(ctx context.Context, login, password string) (store.User, error) {
 	u, hash, err := s.DB.Admin().Credentials(ctx, login)
 	if err != nil || !CheckPassword(hash, password) || u.Status != store.StatusActive {

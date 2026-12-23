@@ -87,6 +87,7 @@ loose=true lets a phrase match any spelling of it. count=true gives per-file mat
 	return srv
 }
 
+// Never includes the host path.
 func withAreas(instructions string, areas *workspace.Areas) string {
 	var sb strings.Builder
 	sb.WriteString(strings.TrimSpace(instructions))

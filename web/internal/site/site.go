@@ -112,6 +112,7 @@ type request struct {
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, rq request)
 
+// Every POST must carry the session's CSRF token.
 func (s *Server) authed(h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
@@ -226,6 +227,8 @@ func (s *Server) showSettings(w http.ResponseWriter, r *http.Request, rq request
 	s.settingsPage(w, r, rq, http.StatusOK, "", nil)
 }
 
+// Only these fixed messages can be shown after a redirect, so nothing from the
+// query string is echoed into the page.
 var notices = map[string]string{
 	"welcome":  "Welcome to tobee. Your account is ready.",
 	"saved":    "Settings saved. tobee uses them from your next message.",

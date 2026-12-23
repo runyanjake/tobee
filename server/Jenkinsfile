@@ -92,6 +92,7 @@ EOF
           else
             docker network inspect ai >/dev/null 2>&1 \
               || { echo "docker network 'ai' not found: start the llama_cpp stack first" >&2; exit 1; }
+            # llama.cpp rejects an oversized prompt with a 400, so the model needs a 12288-token context.
             n_ctx="$(docker exec llm-server curl -sf -m 180 "http://localhost:8080/props?model=$LLM_MODEL" \
               | grep -oE '"n_ctx":[0-9]+' | head -1 | cut -d: -f2)"
             [ -n "$n_ctx" ] || { echo "llm-server is down or cannot load $LLM_MODEL" >&2; exit 1; }
@@ -109,6 +110,9 @@ EOF
         sh 'docker compose -f "$COMPOSE_FILE" down --remove-orphans'
         sh '''
           set -eu
+          # Containers from deploys made before the move to server/ carry the workspace
+          # root as their compose working dir. Remove them so two agents never share
+          # one Discord token. Volumes and the data mount are kept.
           old="$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$WORKSPACE")"
           if [ -n "$old" ]; then
             echo "removing pre-move containers: $old"
@@ -170,6 +174,7 @@ EOF
             [ "$(date +%s)" -ge "$deadline" ] && { echo "timed out waiting for tobee boot log" >&2; echo "$logs" | tail -50 >&2; exit 1; }
             sleep 2
           done
+          # Users and settings reach the agent only through the shared data directory.
           mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
           agent_data="$(mount "$tcid")"
           web="$(docker ps -q --filter label=com.docker.compose.project=tobee-web --filter label=com.docker.compose.service=tobee-web)"

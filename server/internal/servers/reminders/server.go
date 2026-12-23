@@ -163,6 +163,8 @@ func createHandler(m *scheduler.JobManager) mcpserver.Handler {
 
 func updateHandler(m *scheduler.JobManager) mcpserver.Handler {
 	return func(_ context.Context, args json.RawMessage) (string, error) {
+		// Pointers tell "not passed" from empty, so moving a time doesn't blank
+		// the prompt.
 		var in struct {
 			ID     string  `json:"id"`
 			At     *string `json:"at"`

@@ -35,8 +35,10 @@ type Tool struct {
 
 	ReadOnly bool
 
+	// Always sent: absent means true in the MCP spec.
 	OpenWorld bool
 
+	// Always sent: absent means true in the MCP spec.
 	Destructive bool
 	Verbatim    bool
 }
@@ -110,6 +112,7 @@ func (s *Server) wrap(t Tool) mcp.ToolHandler {
 		meta := mcp.Meta{}
 		ctx = context.WithValue(ctx, resultMetaKey{}, meta)
 
+		// One bad tool must not take down the server session.
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("mcpserver: tool panic", "server", s.name, "tool", t.Name, "panic", r)

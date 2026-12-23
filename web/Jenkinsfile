@@ -90,6 +90,7 @@ EOF
           done
           docker exec "$cid" wget -qO- http://127.0.0.1:8080/login | grep -q "Sign in" \
             || { echo "sign-in page not served" >&2; exit 1; }
+          # Users and settings reach the agent only through the shared data directory.
           mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
           web_data="$(mount "$cid")"
           agent="$(docker ps -q --filter label=com.docker.compose.project=tobee --filter label=com.docker.compose.service=tobee)"
@@ -101,6 +102,7 @@ EOF
           else
             echo "agent not running; web data: $web_data"
           fi
+          # Only a warning: the first deploy can come up before DNS or the certificate.
           if command -v curl >/dev/null && curl -sf -m 10 "$WEB_URL/healthz" >/dev/null; then
             echo "reachable at $WEB_URL"
           else

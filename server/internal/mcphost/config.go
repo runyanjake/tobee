@@ -131,6 +131,7 @@ func (c ServerConfig) Transport() mcp.Transport {
 	}
 	cmd := exec.Command(c.Command[0], c.Command[1:]...)
 
+	// Never pass tobee's environment to a third-party process: it holds tobee's secrets.
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, c.Env...)
 	return &mcp.CommandTransport{Command: cmd}
 }

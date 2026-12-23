@@ -54,6 +54,8 @@ func (d *Directory) Current(ctx context.Context, person string) (store.User, boo
 		}
 		d.mu.Unlock()
 		if !errors.Is(err, store.ErrNotFound) {
+			// A briefly unreadable database must not stop a turn; the cached
+			// settings are the best answer.
 			slog.Warn("users: version check failed; using cached settings", "user", person, "cached", ok, "err", err)
 		}
 		return cached, ok

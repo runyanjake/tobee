@@ -97,6 +97,8 @@ func (m *FS) Grep(ctx context.Context, o GrepOptions) ([]GrepHit, error) {
 	return hits, nil
 }
 
+// Only flags built here reach grep, and the pattern and path go after "--" so
+// neither can be read as a flag.
 func grepArgs(o GrepOptions, limit int) ([]string, error) {
 	args := []string{
 		"-r",
@@ -218,6 +220,8 @@ func normalizeName(p string) string {
 
 var grepOnce sync.Once
 
+// Runs a real search rather than reading the version: BusyBox grep has no -I and
+// only fails when a search uses it.
 func CheckGrep() error {
 	out, err := exec.Command(GrepBin, "--version").Output()
 	if err != nil {

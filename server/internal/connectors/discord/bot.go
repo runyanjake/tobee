@@ -221,6 +221,8 @@ func addressedInMessage(m *discordgo.MessageCreate, selfID string) (bool, string
 	return false, ""
 }
 
+// A mention can be missing from m.Mentions on a gateway state race, so the raw
+// tokens are checked too.
 func mentionsUser(m *discordgo.MessageCreate, userID string) bool {
 	if userID == "" {
 		return false
@@ -238,6 +240,8 @@ func repliesToUser(m *discordgo.MessageCreate, userID string) bool {
 	return userID != "" && ref != nil && ref.Author != nil && ref.Author.ID == userID
 }
 
+// "@TOBEE" can resolve to the bot's managed role, sent as <@&id>, which never
+// appears in m.Mentions.
 func (b *Bot) mentionsOwnRole(s *discordgo.Session, m *discordgo.MessageCreate, selfID string) bool {
 	if len(m.MentionRoles) == 0 || m.GuildID == "" {
 		return false

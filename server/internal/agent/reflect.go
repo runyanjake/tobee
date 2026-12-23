@@ -37,6 +37,8 @@ func NewReflector(model llm.Model, states *StateTemplates, save func(string, []s
 	return &Reflector{model: model, states: states, save: save}
 }
 
+// Best-effort: a failure must not fail the archive, or the transcript would be
+// written twice.
 func (r *Reflector) Reflect(ctx context.Context, sess *session.Session) {
 	if r == nil || sess == nil {
 		return

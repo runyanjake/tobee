@@ -9,6 +9,7 @@ import (
 	"github.com/runyanjake/tobee/server/internal/llm"
 )
 
+// The root must be an object, not a bare anyOf: hosted APIs require it.
 func decisionSchema(tools []llm.ToolSpec) (json.RawMessage, error) {
 	branches := make([]any, 0, len(tools))
 	for _, t := range tools {
@@ -26,7 +27,7 @@ func decisionSchema(tools []llm.ToolSpec) (json.RawMessage, error) {
 			"additionalProperties": false,
 		})
 	}
-	var call any = branches[0]
+	call := any(branches[0])
 	if len(branches) > 1 {
 		call = map[string]any{"anyOf": branches}
 	}
@@ -101,6 +102,8 @@ func sanitize(s map[string]any) map[string]any {
 	return out
 }
 
+// Grammar converters emit properties in schema order, and "tool" must precede
+// "arguments" so the model names its choice first.
 type orderedObject []struct {
 	key string
 	val any

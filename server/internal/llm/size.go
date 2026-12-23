@@ -2,6 +2,8 @@ package llm
 
 import "unicode/utf8"
 
+// An estimate for English text. The `llm call` log has prompt_bytes and
+// prompt_tokens to check it against.
 const BytesPerToken = 4
 
 func (m Message) Size() int {

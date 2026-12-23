@@ -21,6 +21,7 @@ type Message struct {
 	Name       string     `json:"name,omitempty"`
 }
 
+// Always emits content: LM Studio rejects assistant messages without it.
 func (m Message) MarshalJSON() ([]byte, error) {
 	type wire struct {
 		Role       Role            `json:"role"`

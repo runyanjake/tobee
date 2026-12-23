@@ -83,6 +83,8 @@ func (p *Provider) Decide(ctx context.Context, msgs []llm.Message, tools []llm.T
 				Name:   "tool_call",
 				Schema: schema,
 
+				// Strict mode on hosted APIs forbids optional properties, which
+				// tool schemas are full of.
 				Strict: false,
 			},
 		},
@@ -221,6 +223,8 @@ type chatChoice struct {
 	FinishReason string          `json:"finish_reason"`
 }
 
+// Reasoning arrives as reasoning_content (vLLM, LM Studio, DeepSeek) or reasoning
+// (Ollama).
 type responseMessage struct {
 	Content          string         `json:"content"`
 	ToolCalls        []llm.ToolCall `json:"tool_calls"`

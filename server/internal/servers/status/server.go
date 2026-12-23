@@ -19,6 +19,7 @@ const maxWindow = 30 * 24 * time.Hour
 func New(instructions string, reps *abilities.Registry) *mcpserver.Server {
 	srv := mcpserver.New("status", instructions)
 
+	// A relative duration, not a timestamp: the model has no clock.
 	windowSchema := json.RawMessage(`{
 		"type": "object",
 		"properties": {

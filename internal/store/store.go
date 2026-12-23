@@ -54,6 +54,8 @@ func (d *DB) Admin() *Admin { return &Admin{db: d.sql} }
 
 func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} }
 
+// Append-only: never edit an applied migration. users.role is unused but kept
+// until a later release, so an older build of either service keeps working.
 var migrations = []string{
 	`CREATE TABLE users (
 		id               TEXT PRIMARY KEY,
@@ -86,6 +88,9 @@ var migrations = []string{
 	);`,
 }
 
+// SQLite returns SQLITE_BUSY without calling the busy handler when two processes
+// switch a new file to WAL at once, so busy_timeout alone doesn't cover both
+// services booting together.
 func (d *DB) migrateWithRetry(ctx context.Context) error {
 	deadline := time.Now().Add(15 * time.Second)
 	wait := 10 * time.Millisecond
@@ -103,6 +108,9 @@ func isBusy(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "SQLITE_BUSY")
 }
 
+// BEGIN IMMEDIATE takes the write lock before the schema version is read. A
+// deferred transaction would fail upgrading from read to write, which SQLite never
+// retries.
 func (d *DB) migrate(ctx context.Context) error {
 	conn, err := d.sql.Conn(ctx)
 	if err != nil {
@@ -141,10 +149,6 @@ func applyPending(ctx context.Context, conn *sql.Conn) error {
 		}
 	}
 	return nil
-}
-
-func (d *DB) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return runTx(ctx, d.sql, fn)
 }
 
 func runTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

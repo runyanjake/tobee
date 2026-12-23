@@ -12,6 +12,7 @@ FROM builder AS lint
 RUN test -z "$(gofmt -l .)" || { echo "gofmt needed:" >&2; gofmt -l . >&2; exit 1; }
 RUN go vet ./...
 
+# Search shells out to grep, so tests run against the GNU grep the runtime image ships.
 FROM builder AS test
 RUN apk add --no-cache grep \
  && gnu="$(command -v grep)" \
@@ -23,6 +24,7 @@ RUN TOBEE_GREP_BINS="$(command -v grep)" go test ./...
 
 FROM alpine:3.20
 
+# BusyBox grep has no -I; the image must resolve grep to GNU grep.
 RUN apk add --no-cache ca-certificates tzdata grep \
  && echo "grep on PATH: $(command -v grep)" \
  && grep --version | head -1 \

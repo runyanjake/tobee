@@ -37,6 +37,8 @@ const (
 )
 
 const (
+	// Refusing a repeated call is not enough: a low-temperature model makes the
+	// same choice again, so the tool closes after this many.
 	maxSuppressed = 2
 
 	maxStaleCalls = 3
@@ -339,6 +341,8 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 			"tool", name, "reason", "it rendered the answer", "tools", rendered)
 	}
 
+	// Harness notes go in their own message so they are never saved to the session
+	// or a transcript.
 	t.Conversation.Append(llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Name: name, Content: content})
 	if note != "" {
 		t.Conversation.AppendHarness(llm.Message{Role: llm.RoleUser, Content: note})
@@ -357,6 +361,7 @@ func (l *Loop) use(ctx context.Context, t *Turn, call llm.ToolCall, seen map[str
 	}
 }
 
+// Code writes the question, so the model can't soften or misstate what will run.
 func (l *Loop) askApproval(ctx context.Context, t *Turn, call llm.ToolCall) {
 	question := fmt.Sprintf("Confirm: %s %s\nReply yes to go ahead; anything else cancels.",
 		call.Function.Name, compactJSON(call.Function.Arguments))

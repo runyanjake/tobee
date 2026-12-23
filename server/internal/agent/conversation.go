@@ -20,6 +20,7 @@ func NewConversation(systemPrompt string, history []llm.Message) *Conversation {
 	return &Conversation{Messages: msgs, turnStart: len(msgs), unrecorded: map[int]bool{}}
 }
 
+// Never mutate earlier messages: every request resends them.
 func (c *Conversation) Append(m llm.Message) {
 	c.Messages = append(c.Messages, m)
 }

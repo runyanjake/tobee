@@ -65,18 +65,11 @@ func scanUser(r rowScanner) (User, error) {
 	return u, nil
 }
 
-func flagsJSON(f map[string]bool) string {
-	if len(f) == 0 {
-		return "{}"
-	}
-	b, _ := json.Marshal(f)
-	return string(b)
-}
-
 func NormalizeAccount(connector, account string) (string, string) {
 	return strings.ToLower(strings.TrimSpace(connector)), strings.ToLower(strings.TrimSpace(account))
 }
 
+// Cross-user access for the backend only. Never hand it to tools or web handlers.
 type Admin struct{ db *sql.DB }
 
 func (a *Admin) CreateUser(ctx context.Context, login string, s Settings, provision func(id string) error) (User, error) {
