@@ -47,7 +47,7 @@ func migrateCommand(args []string, stdout io.Writer) int {
 	if *dryRun {
 		plan = stdout
 	}
-	err = importLegacyJobs(context.Background(), db, dataDir, *orphans == "skip", plan)
+	err = importLegacyJobs(context.Background(), db, legacyImport{DataDir: dataDir, SkipOrphans: *orphans == "skip", DryRun: plan})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tobee migrate:", err)
 		return 1
@@ -55,23 +55,29 @@ func migrateCommand(args []string, stdout io.Writer) int {
 	return 0
 }
 
-// A nil dryRun writer runs the import; otherwise the plan is printed there and
-// nothing changes.
-func importLegacyJobs(ctx context.Context, db *store.DB, dataDir string, skipOrphans bool, dryRun io.Writer) error {
+type legacyImport struct {
+	DataDir     string
+	SkipOrphans bool
+	// A nil DryRun runs the import; otherwise the plan is printed there and
+	// nothing changes.
+	DryRun io.Writer
+}
+
+func importLegacyJobs(ctx context.Context, db *store.DB, opts legacyImport) error {
 	now := time.Now()
-	plan, err := scheduler.PlanLegacy(ctx, db, filepath.Join(dataDir, "scheduler", "jobs"), now)
+	plan, err := scheduler.PlanLegacy(ctx, db, filepath.Join(opts.DataDir, "scheduler", "jobs"), now)
 	if err != nil {
 		return err
 	}
-	if dryRun != nil {
-		fmt.Fprintln(dryRun, plan.String())
+	if opts.DryRun != nil {
+		fmt.Fprintln(opts.DryRun, plan.String())
 		return nil
 	}
 	if plan.Empty() {
 		return nil
 	}
-	legacy := filepath.Join(dataDir, "legacy", now.UTC().Format("20060102T150405Z"), "scheduler", "jobs")
-	added, err := scheduler.ApplyLegacy(ctx, db, plan, legacy, skipOrphans)
+	legacy := filepath.Join(opts.DataDir, "legacy", now.UTC().Format("20060102T150405Z"), "scheduler", "jobs")
+	added, err := scheduler.ApplyLegacy(ctx, db, plan, scheduler.LegacyApply{MoveTo: legacy, SkipOrphans: opts.SkipOrphans})
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, plan)
 	}

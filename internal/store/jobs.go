@@ -8,16 +8,21 @@ import (
 	"time"
 )
 
-// Account is the connector account that set the reminder, kept only so a fire
-// can ping it; ownership is UserID.
+const (
+	jobCols   = `id, user_id, name, cron, at, timezone, prompt, connector, channel, thread, account, account_name, created_at`
+	jobInsert = `INTO jobs (` + jobCols + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+)
+
 type Job struct {
-	ID          string
-	UserID      string
-	Name        string
-	Cron        string
-	At          time.Time
-	Timezone    string
-	Prompt      string
+	ID       string
+	UserID   string
+	Name     string
+	Cron     string
+	At       time.Time
+	Timezone string
+	Prompt   string
+	// Connector, Channel, Thread and Account are where the reminder was set,
+	// kept only so a fire can reply there and ping the account; ownership is UserID.
 	Connector   string
 	Channel     string
 	Thread      string
@@ -26,51 +31,7 @@ type Job struct {
 	CreatedAt   time.Time
 }
 
-const jobCols = `id, user_id, name, cron, at, timezone, prompt, connector, channel, thread, account, account_name, created_at`
-
-func scanJob(r rowScanner) (Job, error) {
-	var j Job
-	var at, created int64
-	err := r.Scan(&j.ID, &j.UserID, &j.Name, &j.Cron, &at, &j.Timezone, &j.Prompt,
-		&j.Connector, &j.Channel, &j.Thread, &j.Account, &j.AccountName, &created)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Job{}, ErrNotFound
-	}
-	if err != nil {
-		return Job{}, err
-	}
-	if at != 0 {
-		j.At = time.Unix(at, 0)
-	}
-	j.CreatedAt = time.Unix(created, 0)
-	return j, nil
-}
-
-func jobArgs(j Job) []any {
-	var at int64
-	if !j.At.IsZero() {
-		at = j.At.Unix()
-	}
-	return []any{j.ID, j.UserID, j.Name, j.Cron, at, j.Timezone, j.Prompt,
-		j.Connector, j.Channel, j.Thread, j.Account, j.AccountName, j.CreatedAt.Unix()}
-}
-
-func queryJobs(ctx context.Context, db *sql.DB, query string, args ...any) ([]Job, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Job
-	for rows.Next() {
-		j, err := scanJob(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, j)
-	}
-	return out, rows.Err()
-}
+func (j Job) IsRecurring() bool { return j.Cron != "" }
 
 func (s *Scoped) Jobs(ctx context.Context) ([]Job, error) {
 	out, err := queryJobs(ctx, s.db, `SELECT `+jobCols+` FROM jobs WHERE user_id = ? ORDER BY created_at, id`, s.id)
@@ -87,7 +48,7 @@ func (s *Scoped) SaveJob(ctx context.Context, j Job) error {
 		return fmt.Errorf("store: save job: id required")
 	}
 	j.UserID = s.id
-	res, err := s.db.ExecContext(ctx, `INSERT INTO jobs (`+jobCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := s.db.ExecContext(ctx, `INSERT `+jobInsert+`
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name, cron = excluded.cron, at = excluded.at, timezone = excluded.timezone,
 			prompt = excluded.prompt, connector = excluded.connector, channel = excluded.channel,
@@ -123,7 +84,7 @@ func (a *Admin) ImportJobs(ctx context.Context, jobs []Job) (int, error) {
 			if j.ID == "" || j.UserID == "" {
 				return fmt.Errorf("job %q: id and user required", j.ID)
 			}
-			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO jobs (`+jobCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, jobArgs(j)...)
+			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE `+jobInsert, jobArgs(j)...)
 			if err != nil {
 				return fmt.Errorf("job %s: %w", j.ID, err)
 			}
@@ -139,4 +100,47 @@ func (a *Admin) ImportJobs(ctx context.Context, jobs []Job) (int, error) {
 	return added, nil
 }
 
-func (j Job) IsRecurring() bool { return j.Cron != "" }
+func queryJobs(ctx context.Context, db *sql.DB, query string, args ...any) ([]Job, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// A zero time is stored as 0 so a recurring job has no "at".
+func scanJob(r rowScanner) (Job, error) {
+	var j Job
+	var at, created int64
+	err := r.Scan(&j.ID, &j.UserID, &j.Name, &j.Cron, &at, &j.Timezone, &j.Prompt,
+		&j.Connector, &j.Channel, &j.Thread, &j.Account, &j.AccountName, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	if at != 0 {
+		j.At = time.Unix(at, 0)
+	}
+	j.CreatedAt = time.Unix(created, 0)
+	return j, nil
+}
+
+func jobArgs(j Job) []any {
+	var at int64
+	if !j.At.IsZero() {
+		at = j.At.Unix()
+	}
+	return []any{j.ID, j.UserID, j.Name, j.Cron, at, j.Timezone, j.Prompt,
+		j.Connector, j.Channel, j.Thread, j.Account, j.AccountName, j.CreatedAt.Unix()}
+}

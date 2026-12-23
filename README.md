@@ -177,6 +177,7 @@ docker exec tobee-tobee-1 ./tobee user list
 docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # until users can link their own (PWS-111)
 docker exec tobee-tobee-1 ./tobee user disable jake                           # or enable, passwd, delete
 docker exec tobee-tobee-1 ./tobee migrate -dry-run                            # reminders still in scheduler/jobs/*.json that can't be attributed
+docker exec tobee-tobee-1 ./tobee migrate -orphans=skip                       # import the rest; every old file moves to data/legacy/<ts>/
 
 # Web app: dev (with the agent) and prod (its own compose project)
 (cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080

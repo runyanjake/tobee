@@ -155,7 +155,7 @@ func TestLegacyImportAttributesByLinkedAccount(t *testing.T) {
 	}
 
 	legacy := filepath.Join(t.TempDir(), "legacy")
-	if _, err := ApplyLegacy(ctx, db, plan, legacy, false); !errors.Is(err, ErrLegacyOrphans) {
+	if _, err := ApplyLegacy(ctx, db, plan, LegacyApply{MoveTo: legacy}); !errors.Is(err, ErrLegacyOrphans) {
 		t.Fatalf("apply with an orphan = %v, want ErrLegacyOrphans", err)
 	}
 	if jobs, _ := db.Admin().Jobs(ctx); len(jobs) != 0 {
@@ -165,7 +165,7 @@ func TestLegacyImportAttributesByLinkedAccount(t *testing.T) {
 		t.Fatalf("a refused import moved files: %v", left)
 	}
 
-	added, err := ApplyLegacy(ctx, db, plan, legacy, true)
+	added, err := ApplyLegacy(ctx, db, plan, LegacyApply{MoveTo: legacy, SkipOrphans: true})
 	if err != nil || added != 1 {
 		t.Fatalf("apply skipping orphans = %d, %v", added, err)
 	}

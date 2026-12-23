@@ -42,9 +42,14 @@ type LegacyPlan struct {
 	files   []string
 }
 
-func (p LegacyPlan) Empty() bool { return len(p.files) == 0 }
+type LegacyApply struct {
+	MoveTo      string
+	SkipOrphans bool
+}
 
 var ErrLegacyOrphans = errors.New("some legacy jobs can't be attributed to a user")
+
+func (p LegacyPlan) Empty() bool { return len(p.files) == 0 }
 
 func PlanLegacy(ctx context.Context, db *store.DB, dir string, now time.Time) (LegacyPlan, error) {
 	plan := LegacyPlan{Dir: dir}
@@ -113,20 +118,13 @@ func (p LegacyPlan) String() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func oneLineLabel(j Job) string {
-	if j.Name != "" {
-		return j.Name
-	}
-	return jobSummaryLabel(j.Prompt)
-}
-
-// Fails on any orphan unless skipOrphans is set; nothing is imported or moved
-// then. Every file is moved, never deleted, into legacyDir.
-func ApplyLegacy(ctx context.Context, db *store.DB, p LegacyPlan, legacyDir string, skipOrphans bool) (int, error) {
+// Fails on any orphan unless SkipOrphans is set; nothing is imported or moved
+// then. Every file is moved, never deleted, into MoveTo.
+func ApplyLegacy(ctx context.Context, db *store.DB, p LegacyPlan, opts LegacyApply) (int, error) {
 	if p.Empty() {
 		return 0, nil
 	}
-	if len(p.Orphans) > 0 && !skipOrphans {
+	if len(p.Orphans) > 0 && !opts.SkipOrphans {
 		return 0, fmt.Errorf("jobs: %w (%d); run `tobee migrate -dry-run`, then `tobee migrate -orphans=skip` to leave them behind",
 			ErrLegacyOrphans, len(p.Orphans))
 	}
@@ -134,14 +132,21 @@ func ApplyLegacy(ctx context.Context, db *store.DB, p LegacyPlan, legacyDir stri
 	if err != nil {
 		return 0, fmt.Errorf("jobs: legacy import: %w", err)
 	}
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+	if err := os.MkdirAll(opts.MoveTo, 0o755); err != nil {
 		return added, fmt.Errorf("jobs: legacy: %w", err)
 	}
 	for _, name := range p.files {
-		if err := os.Rename(filepath.Join(p.Dir, name), filepath.Join(legacyDir, name)); err != nil {
+		if err := os.Rename(filepath.Join(p.Dir, name), filepath.Join(opts.MoveTo, name)); err != nil {
 			return added, fmt.Errorf("jobs: legacy: move %s: %w", name, err)
 		}
 	}
 	_ = os.Remove(p.Dir)
 	return added, nil
+}
+
+func oneLineLabel(j Job) string {
+	if j.Name != "" {
+		return j.Name
+	}
+	return jobSummaryLabel(j.Prompt)
 }

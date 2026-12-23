@@ -153,7 +153,7 @@ func main() {
 		fatal("no connectors configured", fmt.Errorf("set DISCORD_TOKEN or EMAIL_IMAP_ADDR"))
 	}
 
-	if err := importLegacyJobs(ctx, db, dataDir, false, nil); err != nil {
+	if err := importLegacyJobs(ctx, db, legacyImport{DataDir: dataDir}); err != nil {
 		slog.Error("jobs: legacy files not imported", "err", err)
 	}
 	jobs := scheduler.NewJobManager(db, directory.Location)
