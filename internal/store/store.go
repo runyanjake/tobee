@@ -91,6 +91,22 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT '';
 	UPDATE users SET first_name = display_name;`,
+	`CREATE TABLE jobs (
+		id           TEXT PRIMARY KEY,
+		user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name         TEXT NOT NULL DEFAULT '',
+		cron         TEXT NOT NULL DEFAULT '',
+		at           INTEGER NOT NULL DEFAULT 0,
+		timezone     TEXT NOT NULL DEFAULT '',
+		prompt       TEXT NOT NULL,
+		connector    TEXT NOT NULL,
+		channel      TEXT NOT NULL,
+		thread       TEXT NOT NULL DEFAULT '',
+		account      TEXT NOT NULL DEFAULT '',
+		account_name TEXT NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL
+	);
+	CREATE INDEX jobs_user ON jobs(user_id);`,
 }
 
 // SQLite returns SQLITE_BUSY without calling the busy handler when two processes

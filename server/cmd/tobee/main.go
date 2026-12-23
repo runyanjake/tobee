@@ -50,6 +50,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "user" {
 		os.Exit(userCommand(os.Args[2:], os.Stdin, os.Stdout))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		os.Exit(migrateCommand(os.Args[2:], os.Stdout))
+	}
 
 	setupLogging()
 	setupTimezone()
@@ -150,11 +153,10 @@ func main() {
 		fatal("no connectors configured", fmt.Errorf("set DISCORD_TOKEN or EMAIL_IMAP_ADDR"))
 	}
 
-	jobStore, err := scheduler.NewJobStore(dataDir + "/scheduler/jobs")
-	if err != nil {
-		fatal("jobs: store init failed", err)
+	if err := importLegacyJobs(ctx, db, dataDir, false, nil); err != nil {
+		slog.Error("jobs: legacy files not imported", "err", err)
 	}
-	jobs := scheduler.NewJobManager(jobStore)
+	jobs := scheduler.NewJobManager(db, directory.Location)
 	mustRegister(engine, jobs)
 	abilityReg.Register(jobs.Reporter())
 
