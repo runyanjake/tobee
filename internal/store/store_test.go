@@ -320,15 +320,15 @@ func TestLinkCodesExpireAndAreReplaced(t *testing.T) {
 	ctx := context.Background()
 	a := mustCreate(t, db, "a")
 	admin, h := db.Admin(), db.For(a.ID)
-	h.CreateLinkCode(ctx, "old", time.Now().Add(-time.Second))
+	mustCreateLinkCode(t, h, "old", -time.Second)
 	if _, err := admin.ConfirmLink(ctx, "old", "discord", "1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired code: err = %v", err)
 	}
 	if _, err := h.PendingLinkCode(ctx); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired code still pending: %v", err)
 	}
-	h.CreateLinkCode(ctx, "first", time.Now().Add(time.Minute))
-	h.CreateLinkCode(ctx, "second", time.Now().Add(time.Minute))
+	mustCreateLinkCode(t, h, "first", time.Minute)
+	mustCreateLinkCode(t, h, "second", time.Minute)
 	if _, err := admin.ConfirmLink(ctx, "first", "discord", "1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("replaced code: err = %v", err)
 	}
@@ -341,5 +341,12 @@ func TestLinkCodesExpireAndAreReplaced(t *testing.T) {
 	}
 	if _, err := admin.ConfirmLink(ctx, "second", "discord", "1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("disabled user's code: err = %v", err)
+	}
+}
+
+func mustCreateLinkCode(t *testing.T, h *Scoped, codeHash string, ttl time.Duration) {
+	t.Helper()
+	if err := h.CreateLinkCode(context.Background(), codeHash, time.Now().Add(ttl)); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -17,6 +17,8 @@ import (
 
 const LinkCodeTTL = 15 * time.Minute
 
+const linkCodePrefix = "TOBEE-"
+
 // 32 symbols, so a random byte masked to 5 bits picks one without bias. I, O, 0
 // and 1 are left out because they read alike.
 const linkAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -30,7 +32,7 @@ func FindLinkCode(text string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	return strings.ToUpper("TOBEE-" + m[1] + "-" + m[2]), true
+	return strings.ToUpper(linkCodePrefix + m[1] + "-" + m[2]), true
 }
 
 func (s *Service) StartLink(ctx context.Context, userID string) (string, time.Time, error) {
@@ -42,7 +44,7 @@ func (s *Service) StartLink(ctx context.Context, userID string) (string, time.Ti
 	for i, v := range b {
 		sym[i] = linkAlphabet[v&31]
 	}
-	code := "TOBEE-" + string(sym[:4]) + "-" + string(sym[4:])
+	code := linkCodePrefix + string(sym[:4]) + "-" + string(sym[4:])
 	expires := time.Now().Add(LinkCodeTTL)
 	if err := s.DB.For(userID).CreateLinkCode(ctx, hashLinkCode(code), expires); err != nil {
 		return "", time.Time{}, err

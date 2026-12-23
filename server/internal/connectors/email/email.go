@@ -109,20 +109,20 @@ func (m *Mailbox) pollOnce(emit ingest.Emit) {
 			m.subjects[msg.MessageID] = msg.Subject
 		}
 		m.mu.Unlock()
-		if m.handleLinkCode(msg) {
+		ev := msg.event()
+		if m.handleLinkCode(ev) {
 			continue
 		}
-		emit(msg.event())
+		emit(ev)
 	}
 }
 
 // Only allowlisted senders reach here, and the sender is the From header, which
 // identity resolution trusts the same way.
-func (m *Mailbox) handleLinkCode(msg message) bool {
+func (m *Mailbox) handleLinkCode(ev event.Event) bool {
 	if m.link == nil {
 		return false
 	}
-	ev := msg.event()
 	reply, ok := m.link(context.Background(), ev.Actor.ID, ev.Content, true)
 	if !ok {
 		return false
