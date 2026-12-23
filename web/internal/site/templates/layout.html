@@ -29,9 +29,7 @@
 
 {{define "subnav"}}
 <nav class="subnav" aria-label="Settings">
-  <a href="/settings/user"{{if eq .Page "settings_user"}} aria-current="page"{{end}}>User Settings</a>
-  <a href="/settings"{{if eq .Page "settings_general"}} aria-current="page"{{end}}>Settings</a>
-  <a href="/settings/integrations"{{if eq .Page "settings_integrations"}} aria-current="page"{{end}}>Integrations</a>
-  <a href="/settings/features"{{if eq .Page "settings_features"}} aria-current="page"{{end}}>Features</a>
+  {{range nav}}<a href="{{.Path}}"{{if eq .Page $.Page}} aria-current="page"{{end}}>{{title .Page}}</a>
+  {{end}}
 </nav>
 {{end}}

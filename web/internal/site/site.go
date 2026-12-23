@@ -67,11 +67,10 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /signup", s.signup)
 
 	s.mux.HandleFunc("GET /{$}", s.authed(s.home))
-	s.mux.HandleFunc("GET /settings", s.authed(s.showPage(pageGeneral)))
-	s.mux.HandleFunc("GET /settings/user", s.authed(s.showPage(pageUser)))
+	for _, item := range settingsNav {
+		s.mux.HandleFunc("GET "+item.Path, s.authed(s.showPage(item.Page)))
+	}
 	s.mux.HandleFunc("POST /settings/user", s.authed(s.updateSettings))
-	s.mux.HandleFunc("GET /settings/integrations", s.authed(s.showPage(pageIntegrations)))
-	s.mux.HandleFunc("GET /settings/features", s.authed(s.showPage(pageFeatures)))
 	s.mux.HandleFunc("POST /settings/password", s.authed(s.setPassword))
 	s.mux.HandleFunc("POST /settings/link", s.authed(s.startLink))
 	s.mux.HandleFunc("POST /settings/integrations/{iid}/delete", s.authed(s.unlink))
@@ -126,6 +125,16 @@ var titles = map[string]string{
 	pageGeneral:      "Settings",
 	pageIntegrations: "Integrations",
 	pageFeatures:     "Features",
+}
+
+type navItem struct{ Page, Path string }
+
+// The settings pages in sub-nav order; New registers a GET route for each.
+var settingsNav = []navItem{
+	{pageUser, "/settings/user"},
+	{pageGeneral, "/settings"},
+	{pageIntegrations, "/settings/integrations"},
+	{pageFeatures, "/settings/features"},
 }
 
 type request struct {
@@ -430,6 +439,8 @@ func statusFor(err error) int {
 var funcs = template.FuncMap{
 	"date":  func(t time.Time) string { return t.Format("2 Jan 2006") },
 	"clock": func(t time.Time) string { return t.Format("15:04 MST") },
+	"title": func(page string) string { return titles[page] },
+	"nav":   func() []navItem { return settingsNav },
 }
 
 func randomToken() string {

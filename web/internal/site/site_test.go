@@ -110,6 +110,37 @@ func (b *browser) post(path string, form url.Values) (int, string) {
 	return b.do(req)
 }
 
+// noFollow returns where a request redirects to, without following it.
+func (b *browser) noFollow(method, path string, form url.Values) (int, string) {
+	c := *b.c
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var body io.Reader
+	if form != nil {
+		form.Set("csrf", b.csrf)
+		body = strings.NewReader(form.Encode())
+	}
+	req, _ := http.NewRequest(method, b.s.srv.URL+path, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		b.s.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+var titleRe = regexp.MustCompile(`<title>([^<]*)</title>`)
+
+func titleOf(body string) string {
+	m := titleRe.FindStringSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
 func TestSignInRequiredAndWrongPasswordRefused(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
@@ -331,14 +362,6 @@ func TestStartLinkShowsACodeOnce(t *testing.T) {
 	}
 }
 
-func titleOf(body string) string {
-	m := regexp.MustCompile(`<title>([^<]*)</title>`).FindStringSubmatch(body)
-	if m == nil {
-		return ""
-	}
-	return m[1]
-}
-
 func TestPagesHaveTheirTitleAndNoNameHeading(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
@@ -386,27 +409,6 @@ func TestPagesHaveTheirTitleAndNoNameHeading(t *testing.T) {
 		!strings.Contains(body, `action="/settings/password"`) || !strings.Contains(body, `action="/settings/delete"`) {
 		t.Fatalf("user settings forms:\n%s", body)
 	}
-}
-
-// noFollow returns where a request redirects to, without following it.
-func (b *browser) noFollow(method, path string, form url.Values) (int, string) {
-	c := *b.c
-	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	var body io.Reader
-	if form != nil {
-		form.Set("csrf", b.csrf)
-		body = strings.NewReader(form.Encode())
-	}
-	req, _ := http.NewRequest(method, b.s.srv.URL+path, body)
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		b.s.t.Fatal(err)
-	}
-	resp.Body.Close()
-	return resp.StatusCode, resp.Header.Get("Location")
 }
 
 func TestRedirectsLandOnTheirPage(t *testing.T) {
