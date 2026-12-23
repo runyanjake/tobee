@@ -50,7 +50,7 @@ type Server struct {
 
 func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, mux: http.NewServeMux(), throttle: newThrottle()}
-	for _, page := range []string{"login", "signup", "settings"} {
+	for page := range titles {
 		t, err := template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -67,8 +67,10 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /signup", s.signup)
 
 	s.mux.HandleFunc("GET /{$}", s.authed(s.home))
-	s.mux.HandleFunc("GET /settings", s.authed(s.showSettings))
-	s.mux.HandleFunc("POST /settings", s.authed(s.updateSettings))
+	for _, item := range settingsNav {
+		s.mux.HandleFunc("GET "+item.Path, s.authed(s.showPage(item.Page)))
+	}
+	s.mux.HandleFunc("POST /settings/user", s.authed(s.updateSettings))
 	s.mux.HandleFunc("POST /settings/password", s.authed(s.setPassword))
 	s.mux.HandleFunc("POST /settings/link", s.authed(s.startLink))
 	s.mux.HandleFunc("POST /settings/integrations/{iid}/delete", s.authed(s.unlink))
@@ -106,6 +108,33 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write([]byte("ok\n"))
+}
+
+const (
+	pageUser         = "settings_user"
+	pageGeneral      = "settings_general"
+	pageIntegrations = "settings_integrations"
+	pageFeatures     = "settings_features"
+)
+
+// Each page's <title> and its single <h1>.
+var titles = map[string]string{
+	"login":          "Sign in",
+	"signup":         "Create your account",
+	pageUser:         "User Settings",
+	pageGeneral:      "Settings",
+	pageIntegrations: "Integrations",
+	pageFeatures:     "Features",
+}
+
+type navItem struct{ Page, Path string }
+
+// The settings pages in sub-nav order; New registers a GET route for each.
+var settingsNav = []navItem{
+	{pageUser, "/settings/user"},
+	{pageGeneral, "/settings"},
+	{pageIntegrations, "/settings/integrations"},
+	{pageFeatures, "/settings/features"},
 }
 
 type request struct {
@@ -172,7 +201,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.throttle.succeeded(login, ip)
-	s.startSession(w, r, u.ID, "/")
+	s.startSession(w, r, u.ID, "/settings/user")
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, next string) {
@@ -226,7 +255,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		again(statusFor(err), userError(err))
 		return
 	}
-	s.startSession(w, r, u.ID, "/settings?ok=welcome")
+	s.startSession(w, r, u.ID, "/settings/user?ok=welcome")
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, rq request) {
@@ -237,11 +266,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, rq request) {
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request, rq request) {
-	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/user", http.StatusSeeOther)
 }
 
-func (s *Server) showSettings(w http.ResponseWriter, r *http.Request, rq request) {
-	s.settingsPage(w, r, rq, http.StatusOK, "", nil)
+func (s *Server) showPage(page string) authedHandler {
+	return func(w http.ResponseWriter, r *http.Request, rq request) {
+		s.settingsPage(w, r, rq, page, http.StatusOK, "", nil)
+	}
 }
 
 // Only these fixed messages can be shown after a redirect, so nothing from the
@@ -252,8 +283,8 @@ var notices = map[string]string{
 	"unlinked": "Account unlinked.",
 }
 
-func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form *store.Settings) {
-	data, err := s.settingsData(r, rq)
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, page string, code int, msg string, form *store.Settings) {
+	data, err := s.settingsData(r, rq, page)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -262,25 +293,28 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request
 		data["User"].(*store.User).Settings = *form
 	}
 	data["Error"] = msg
-	s.render(w, code, "settings", data)
+	s.render(w, code, page, data)
 }
 
-func (s *Server) settingsData(r *http.Request, rq request) (map[string]any, error) {
+// Each settings page loads only what it shows.
+func (s *Server) settingsData(r *http.Request, rq request, page string) (map[string]any, error) {
+	data := map[string]any{"Me": rq.me, "CSRF": rq.csrf, "Notice": notices[r.URL.Query().Get("ok")]}
+	if page != pageUser && page != pageIntegrations {
+		return data, nil
+	}
 	h := s.cfg.Users.DB.For(rq.me.ID)
 	u, err := h.Get(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	links, err := h.Integrations(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	data := map[string]any{
-		"Me": rq.me, "CSRF": rq.csrf, "User": &u, "Links": links,
-		"Notice": notices[r.URL.Query().Get("ok")],
-	}
-	if exp, ok := s.cfg.Users.PendingLink(r.Context(), u.ID); ok {
-		data["PendingUntil"] = exp.In(users.Location(u, time.Local))
+	data["User"] = &u
+	if page == pageIntegrations {
+		if data["Links"], err = h.Integrations(r.Context()); err != nil {
+			return nil, err
+		}
+		if exp, ok := s.cfg.Users.PendingLink(r.Context(), u.ID); ok {
+			data["PendingUntil"] = exp.In(users.Location(u, time.Local))
+		}
 	}
 	return data, nil
 }
@@ -293,7 +327,7 @@ func (s *Server) startLink(w http.ResponseWriter, r *http.Request, rq request) {
 		s.fail(w, err)
 		return
 	}
-	data, err := s.settingsData(r, rq)
+	data, err := s.settingsData(r, rq, pageIntegrations)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -301,7 +335,7 @@ func (s *Server) startLink(w http.ResponseWriter, r *http.Request, rq request) {
 	data["LinkCode"] = code
 	data["LinkMinutes"] = int(users.LinkCodeTTL.Minutes())
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, http.StatusOK, "settings", data)
+	s.render(w, http.StatusOK, pageIntegrations, data)
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq request) {
@@ -315,56 +349,57 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq reque
 	_, err := s.cfg.Users.Update(r.Context(), rq.me.ID, version, set)
 	switch {
 	case err == nil:
-		http.Redirect(w, r, "/settings?ok=saved", http.StatusSeeOther)
+		http.Redirect(w, r, "/settings/user?ok=saved", http.StatusSeeOther)
 	case errors.Is(err, store.ErrStale):
-		s.settingsPage(w, r, rq, http.StatusConflict,
+		s.settingsPage(w, r, rq, pageUser, http.StatusConflict,
 			"Your settings were changed somewhere else after you opened this page. This is the current version; make your change again.", nil)
 	default:
-		s.settingsPage(w, r, rq, statusFor(err), userError(err), &set)
+		s.settingsPage(w, r, rq, pageUser, statusFor(err), userError(err), &set)
 	}
 }
 
 func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, rq request) {
 	if !s.cfg.Users.VerifyPassword(r.Context(), rq.me.Email, r.PostFormValue("current")) {
-		s.settingsPage(w, r, rq, http.StatusBadRequest, "Your current password isn't right.", nil)
+		s.settingsPage(w, r, rq, pageUser, http.StatusBadRequest, "Your current password isn't right.", nil)
 		return
 	}
 	if r.PostFormValue("password") != r.PostFormValue("confirm") {
-		s.settingsPage(w, r, rq, http.StatusBadRequest, "The new passwords don't match.", nil)
+		s.settingsPage(w, r, rq, pageUser, http.StatusBadRequest, "The new passwords don't match.", nil)
 		return
 	}
 	if err := s.cfg.Users.SetPassword(r.Context(), rq.me.ID, r.PostFormValue("password")); err != nil {
-		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
+		s.settingsPage(w, r, rq, pageUser, statusFor(err), userError(err), nil)
 		return
 	}
-
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	// Changing the password ends every session, so this lands on sign-in.
+	http.Redirect(w, r, "/settings/user", http.StatusSeeOther)
 }
 
 func (s *Server) unlink(w http.ResponseWriter, r *http.Request, rq request) {
 	iid, _ := strconv.ParseInt(r.PathValue("iid"), 10, 64)
 	if err := s.cfg.Users.Unlink(r.Context(), rq.me.ID, iid); err != nil {
-		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
+		s.settingsPage(w, r, rq, pageIntegrations, statusFor(err), userError(err), nil)
 		return
 	}
-	http.Redirect(w, r, "/settings?ok=unlinked", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/integrations?ok=unlinked", http.StatusSeeOther)
 }
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, rq request) {
 	if store.NormalizeEmail(r.PostFormValue("confirm_email")) != rq.me.Email {
-		s.settingsPage(w, r, rq, http.StatusBadRequest, "Type your email to confirm deleting your account.", nil)
+		s.settingsPage(w, r, rq, pageUser, http.StatusBadRequest, "Type your email to confirm deleting your account.", nil)
 		return
 	}
 	if err := s.cfg.Users.Delete(r.Context(), rq.me.ID); err != nil {
-		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
+		s.settingsPage(w, r, rq, pageUser, statusFor(err), userError(err), nil)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: s.cfg.SecureCookie, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/user", http.StatusSeeOther)
 }
 
 func (s *Server) render(w http.ResponseWriter, code int, page string, data map[string]any) {
+	data["Title"], data["Page"] = titles[page], page
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	if err := s.pages[page].ExecuteTemplate(w, "layout", data); err != nil {
@@ -404,6 +439,8 @@ func statusFor(err error) int {
 var funcs = template.FuncMap{
 	"date":  func(t time.Time) string { return t.Format("2 Jan 2006") },
 	"clock": func(t time.Time) string { return t.Format("15:04 MST") },
+	"title": func(page string) string { return titles[page] },
+	"nav":   func() []navItem { return settingsNav },
 }
 
 func randomToken() string {
