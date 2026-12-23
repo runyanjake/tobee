@@ -374,7 +374,9 @@ func (s *Scoped) AddDiscordChannel(ctx context.Context, channelID, label string)
 		if err != nil {
 			return uniqueErr(err)
 		}
-		c.ID, _ = res.LastInsertId()
+		if c.ID, err = res.LastInsertId(); err != nil {
+			return err
+		}
 		c.CreatedAt = time.Unix(t, 0)
 		return nil
 	})
@@ -399,15 +401,6 @@ func (s *Scoped) RemoveDiscordChannel(ctx context.Context, id int64) error {
 		return fmt.Errorf("store: remove discord channel: %w", err)
 	}
 	return nil
-}
-
-// Every feature or channel write bumps the version so users.Directory reloads.
-func bumpVersion(ctx context.Context, tx *sql.Tx, userID string) error {
-	res, err := tx.ExecContext(ctx, `UPDATE users SET settings_version = settings_version + 1, updated_at = ? WHERE id = ?`, now(), userID)
-	if err != nil {
-		return err
-	}
-	return oneRow(res)
 }
 
 func (s *Scoped) Version(ctx context.Context) (int64, error) {
@@ -537,6 +530,15 @@ func NewUserID() string {
 }
 
 func now() int64 { return time.Now().Unix() }
+
+// Every feature or channel write bumps the version so users.Directory reloads.
+func bumpVersion(ctx context.Context, tx *sql.Tx, userID string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE users SET settings_version = settings_version + 1, updated_at = ? WHERE id = ?`, now(), userID)
+	if err != nil {
+		return err
+	}
+	return oneRow(res)
+}
 
 func oneRow(res sql.Result) error {
 	if n, _ := res.RowsAffected(); n == 0 {

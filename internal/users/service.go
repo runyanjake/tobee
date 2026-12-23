@@ -167,6 +167,7 @@ var (
 	channelIDRe = regexp.MustCompile(`^[0-9]{17,20}$`)
 
 	errBadChannelID    = errors.New("that doesn't look like a Discord channel ID")
+	errLabelTooLong    = fmt.Errorf("label must be at most %d characters", maxChannelLabelLen)
 	errTooManyChannels = fmt.Errorf("you can add up to %d channels", maxDiscordChannels)
 	errChannelExists   = errors.New("that channel is already added")
 )
@@ -177,7 +178,7 @@ func (s *Service) AddDiscordChannel(ctx context.Context, userID, channelID, labe
 		return store.DiscordChannel{}, errBadChannelID
 	}
 	if utf8.RuneCountInString(label) > maxChannelLabelLen {
-		return store.DiscordChannel{}, fmt.Errorf("label must be at most %d characters", maxChannelLabelLen)
+		return store.DiscordChannel{}, errLabelTooLong
 	}
 	h := s.DB.For(userID)
 	existing, err := h.DiscordChannels(ctx)
