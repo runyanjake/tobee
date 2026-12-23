@@ -15,7 +15,11 @@
     <option value="America/New_York"><option value="Pacific/Honolulu"><option value="Europe/London"><option value="Europe/Berlin">
     <option value="Asia/Tokyo"><option value="Australia/Sydney">
   </datalist>
-  <label>Locale <input name="locale" value="{{$u.Locale}}" required></label>
+  <label>Locale <select name="locale" required>
+    {{- range .Locales}}
+    <option value="{{.Tag}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>
+    {{- end}}
+  </select></label>
   <p class="hint">tobee picks up changes from your next message.</p>
   <button type="submit">Save settings</button>
 </form>

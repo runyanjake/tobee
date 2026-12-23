@@ -488,7 +488,7 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 | `first_name`, `last_name` | text | first name required at creation | connector display name |
 | `status` | text: `active` / `disabled` | `active` | `DISCORD_ALLOWED_USERS`, `EMAIL_ALLOWED` |
 | `timezone` | IANA zone | instance `TZ` | `TZ` (D-031) |
-| `locale` | BCP 47 | `en-US` | — |
+| `locale` | BCP 47 tag picked from `users.Locales` (about 40 CLDR language-region tags); a stored value missing from the list stays valid until changed | `en-US` | — |
 | `home_connector` | text | first integration linked | where reminders and notices go when the origin is gone |
 | `quiet_hours` | text `HH:MM-HH:MM`, nullable | null | — (reminders inside it are held until it ends) |
 | `session_idle_timeout` | duration | `SESSION_IDLE_TIMEOUT` | `SESSION_IDLE_TIMEOUT` |

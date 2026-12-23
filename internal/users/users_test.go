@@ -117,6 +117,7 @@ func TestBadSettingsAreRefused(t *testing.T) {
 	for _, mut := range []func(*store.Settings){
 		func(x *store.Settings) { x.Timezone = "Mars/Olympus" },
 		func(x *store.Settings) { x.Locale = "not a locale" },
+		func(x *store.Settings) { x.Locale = "xx-YY" },
 		func(x *store.Settings) { x.FirstName = "  " },
 	} {
 		set := u.Settings
@@ -428,5 +429,53 @@ func TestDiscordChannelValidation(t *testing.T) {
 	got, _ = d.Current(ctx, u.ID)
 	if len(got.DiscordChannels) != 24 || got.DiscordChannels[0] == c.ChannelID {
 		t.Fatalf("Directory not refreshed after remove: %v", got.DiscordChannels)
+	}
+}
+
+func TestLocalesAreWellFormedAndUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for i, l := range Locales {
+		if !localeRe.MatchString(l.Tag) || l.Name == "" {
+			t.Errorf("bad locale %+v", l)
+		}
+		if seen[l.Tag] {
+			t.Errorf("duplicate locale %q", l.Tag)
+		}
+		seen[l.Tag] = true
+		if i > 0 && Locales[i-1].Name >= l.Name {
+			t.Errorf("not sorted by name at %q", l.Name)
+		}
+	}
+	if !seen["en-US"] {
+		t.Error("en-US missing")
+	}
+}
+
+func TestLocaleMustBeListedUnlessUnchanged(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	set := u.Settings
+	set.Locale = "xx-YY"
+	if _, err := s.Update(ctx, u.ID, u.Version, set); err == nil || err.Error() != "pick a locale from the list" {
+		t.Fatalf("unlisted locale: err = %v", err)
+	}
+	set.Locale = "ja-JP"
+	u, err := s.Update(ctx, u.ID, u.Version, set)
+	if err != nil || u.Locale != "ja-JP" {
+		t.Fatalf("listed locale: %+v, %v", u, err)
+	}
+
+	set.Locale = "en-ZZ"
+	if u, err = s.DB.For(u.ID).UpdateSettings(ctx, u.Version, set); err != nil {
+		t.Fatal(err)
+	}
+	set.FirstName = "Jacob"
+	if u, err = s.Update(ctx, u.ID, u.Version, set); err != nil || u.FirstName != "Jacob" || u.Locale != "en-ZZ" {
+		t.Fatalf("unchanged unlisted locale: %+v, %v", u, err)
+	}
+	set.Locale = "xx-YY"
+	if _, err := s.Update(ctx, u.ID, u.Version, set); err == nil {
+		t.Fatal("changed to another unlisted locale")
 	}
 }
