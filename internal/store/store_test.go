@@ -19,7 +19,7 @@ func open(t *testing.T) *DB {
 }
 
 func settings(name string) Settings {
-	return Settings{DisplayName: name, Role: RoleMember, Status: StatusActive, Timezone: "UTC", Locale: "en-US"}
+	return Settings{DisplayName: name, Timezone: "UTC", Locale: "en-US"}
 }
 
 func mustCreate(t *testing.T, db *DB, login string) User {
@@ -84,12 +84,11 @@ func TestUpdateSettingsBumpsVersionAndRefusesStaleWrites(t *testing.T) {
 
 	set := u.Settings
 	set.Timezone = "America/New_York"
-	set.FeatureFlags = map[string]bool{"beta": true}
 	got, err := h.UpdateSettings(ctx, u.Version, set)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != u.Version+1 || got.Timezone != "America/New_York" || !got.FeatureFlags["beta"] {
+	if got.Version != u.Version+1 || got.Timezone != "America/New_York" || got.Status != StatusActive {
 		t.Fatalf("after update: %+v", got)
 	}
 	if v, _ := h.Version(ctx); v != got.Version {
@@ -208,5 +207,24 @@ func TestConcurrentOpensMigrateOnce(t *testing.T) {
 	db.sql.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n)
 	if n != len(migrations) {
 		t.Fatalf("%d migration rows, want %d", n, len(migrations))
+	}
+}
+
+// Status is set from the backend; it moves the version so the agent sees it,
+// and disabling signs the user out of the web app.
+func TestSetStatusBumpsVersionAndSignsOut(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	u := mustCreate(t, db, "jake")
+	db.Admin().CreateWebSession(ctx, "tok", WebSession{UserID: u.ID, CSRF: "c", Expires: time.Now().Add(time.Hour)})
+	if err := db.For(u.ID).SetStatus(ctx, StatusDisabled); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.For(u.ID).Get(ctx)
+	if got.Status != StatusDisabled || got.Version != u.Version+1 {
+		t.Fatalf("after disable: %+v", got)
+	}
+	if _, err := db.Admin().WebSession(ctx, "tok"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("disabled user still signed in")
 	}
 }

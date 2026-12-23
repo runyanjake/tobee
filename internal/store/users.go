@@ -13,32 +13,29 @@ import (
 )
 
 const (
-	RoleOwner  = "owner"
-	RoleMember = "member"
-
 	StatusActive   = "active"
 	StatusDisabled = "disabled"
 )
 
-// Settings are the user-editable columns. Every change bumps the user's
-// settings version, which is how the running agent knows to reload them.
+// Settings are what a user edits about themselves. Every change bumps the
+// user's settings version, which is how the running agent knows to reload.
 type Settings struct {
-	DisplayName  string
-	Role         string
-	Status       string
-	Timezone     string // IANA zone (D-055)
-	Locale       string // BCP 47
-	FeatureFlags map[string]bool
+	DisplayName string
+	Timezone    string // IANA zone (D-055)
+	Locale      string // BCP 47
 }
 
-// User is one row of users, without the password hash.
+// User is one row of users, without the password hash. Status and
+// FeatureFlags are set from the backend only, never by the user (D-063).
 type User struct {
 	ID      string
 	Login   string
 	Version int64 // settings_version
 	Settings
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Status       string
+	FeatureFlags map[string]bool
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Integration is one connector account linked to a user (D-051).
@@ -50,7 +47,7 @@ type Integration struct {
 	CreatedAt time.Time
 }
 
-const userCols = `id, login, settings_version, display_name, role, status, timezone, locale, feature_flags, created_at, updated_at`
+const userCols = `id, login, settings_version, display_name, status, timezone, locale, feature_flags, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -58,7 +55,7 @@ func scanUser(r rowScanner) (User, error) {
 	var u User
 	var flags string
 	var created, updated int64
-	err := r.Scan(&u.ID, &u.Login, &u.Version, &u.DisplayName, &u.Role, &u.Status,
+	err := r.Scan(&u.ID, &u.Login, &u.Version, &u.DisplayName, &u.Status,
 		&u.Timezone, &u.Locale, &flags, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -99,9 +96,9 @@ func (a *Admin) CreateUser(ctx context.Context, login string, s Settings, provis
 	t := now()
 	err := runTx(ctx, a.db, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO users
-			(id, login, display_name, role, status, timezone, locale, feature_flags, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, strings.ToLower(login), s.DisplayName, s.Role, s.Status, s.Timezone, s.Locale, flagsJSON(s.FeatureFlags), t, t)
+			(id, login, display_name, status, timezone, locale, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, strings.ToLower(login), s.DisplayName, StatusActive, s.Timezone, s.Locale, t, t)
 		if err != nil {
 			return uniqueErr(err)
 		}
@@ -161,13 +158,6 @@ func (a *Admin) DeleteUser(ctx context.Context, id string) error {
 		return fmt.Errorf("store: delete user: %w", err)
 	}
 	return oneRow(res)
-}
-
-// CountOwners counts active owners, so the last one can't be removed.
-func (a *Admin) CountOwners(ctx context.Context) (int, error) {
-	var n int
-	err := a.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = ? AND status = ?`, RoleOwner, StatusActive).Scan(&n)
-	return n, err
 }
 
 // Resolve returns the user a connector account is linked to.
@@ -276,10 +266,10 @@ func (s *Scoped) Version(ctx context.Context) (int64, error) {
 // silently overwriting the other change.
 func (s *Scoped) UpdateSettings(ctx context.Context, expect int64, set Settings) (User, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET
-		display_name = ?, role = ?, status = ?, timezone = ?, locale = ?, feature_flags = ?,
+		display_name = ?, timezone = ?, locale = ?,
 		settings_version = settings_version + 1, updated_at = ?
 		WHERE id = ? AND settings_version = ?`,
-		set.DisplayName, set.Role, set.Status, set.Timezone, set.Locale, flagsJSON(set.FeatureFlags), now(), s.id, expect)
+		set.DisplayName, set.Timezone, set.Locale, now(), s.id, expect)
 	if err != nil {
 		return User{}, fmt.Errorf("store: update settings: %w", err)
 	}
@@ -290,6 +280,23 @@ func (s *Scoped) UpdateSettings(ctx context.Context, expect int64, set Settings)
 		return User{}, ErrStale
 	}
 	return s.Get(ctx)
+}
+
+// SetStatus enables or disables the user, from the backend. It bumps the
+// settings version so the agent sees it on the user's next message.
+func (s *Scoped) SetStatus(ctx context.Context, status string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET status = ?,
+		settings_version = settings_version + 1, updated_at = ? WHERE id = ?`, status, now(), s.id)
+	if err != nil {
+		return fmt.Errorf("store: set status: %w", err)
+	}
+	if err := oneRow(res); err != nil {
+		return err
+	}
+	if status != StatusActive {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ?`, s.id)
+	}
+	return err
 }
 
 func (s *Scoped) SetPasswordHash(ctx context.Context, hash string) error {

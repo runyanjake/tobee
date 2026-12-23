@@ -97,10 +97,11 @@ go vet ./...
 docker build -f server/Dockerfile --target lint .   # agent CI lint stage (whole module)
 docker build -f server/Dockerfile --target test .   # agent CI test stage: go test ./... against the image's GNU grep
 
-# Users: the first owner comes from the shell, everyone else from the web app
-cd server && echo 'a long password' | go run ./cmd/tobee user create jake -role owner -password-stdin
+# Users sign up in the web app. The backend manages any user from the shell (D-063):
+cd server && echo 'a long password' | go run ./cmd/tobee user create jake -password-stdin
 cd server && go run ./cmd/tobee user link jake discord 264301820258680834
 cd server && go run ./cmd/tobee user list
+cd server && go run ./cmd/tobee user disable jake   # or enable
 
 # Settings web app (web/): http://localhost:8080. Point it at the agent's data.
 DATA_DIR=server/data WEB_ADDR=:8080 go run ./web/cmd/tobee-web
@@ -206,10 +207,11 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 - Infrastructure the app runs on (containers, the LLM sidecar, data volumes, and any future database or cache service) is defined in `server/`'s compose files. The web app's compose file only starts the web app and mounts the same data directory.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
 - Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
-- A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/internal/site/templates/user.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
+- A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/internal/site/templates/settings.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
 - The two services deploy independently and in any order, and whichever boots first runs pending migrations. A migration must therefore be additive (new tables, or new columns with defaults), so the service still on the older build keeps working until it redeploys. Never rename or drop a column in the same release that stops using it.
 - The web app is served at `https://tobee.whitney.rip` by the host's Traefik: `web/docker-compose.yml` joins the external `traefik` network and sets the router labels (router and service name `tobee`, `lets-encrypt` resolver). It publishes no host port. The agent serves no HTTP and stays off that network.
-- The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule about who may change what lives in `users.Service`, not in a handler.
+- The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule lives in `users.Service`, not in a handler.
+- Users are silos (D-063). There are no roles or admin users, and no user acts on another. A web handler acts only on the signed-in user (`rq.me.ID`), and no route takes a user ID. Anything that changes another user's data (status, links, fixes) belongs to the backend: `tobee user`, a backend-only admin API, or the database. Don't add an admin page to the web app.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.
 
 ### Git

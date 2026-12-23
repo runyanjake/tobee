@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -25,7 +26,9 @@ type site struct {
 	svc *users.Service
 }
 
-func newSite(t *testing.T) *site {
+func newSite(t *testing.T) *site { return newSiteWith(t, Config{}) }
+
+func newSiteWith(t *testing.T, cfg Config) *site {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "tobee.db"))
@@ -35,7 +38,8 @@ func newSite(t *testing.T) *site {
 	t.Cleanup(func() { db.Close() })
 	mem, _ := sandboxfs.NewFS(filepath.Join(dir, "memory"), 64*1024)
 	svc := &users.Service{DB: db, Memory: mem, DefaultTimezone: "UTC"}
-	s, err := New(Config{Users: svc})
+	cfg.Users = svc
+	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +48,8 @@ func newSite(t *testing.T) *site {
 	return &site{t: t, srv: srv, svc: svc}
 }
 
-func (s *site) user(login, role string) store.User {
-	u, err := s.svc.Create(context.Background(), users.NewUser{Login: login, Role: role, Password: "correct horse"})
+func (s *site) user(login string) store.User {
+	u, err := s.svc.Create(context.Background(), users.NewUser{Login: login, Password: "correct horse"})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -59,9 +63,13 @@ type browser struct {
 	csrf string
 }
 
-func (s *site) signIn(login string) *browser {
+func (s *site) newBrowser() *browser {
 	jar, _ := cookiejar.New(nil)
-	b := &browser{s: s, c: &http.Client{Jar: jar}}
+	return &browser{s: s, c: &http.Client{Jar: jar}}
+}
+
+func (s *site) signIn(login string) *browser {
+	b := s.newBrowser()
 	code, body := b.post("/login", url.Values{"login": {login}, "password": {"correct horse"}})
 	if code != http.StatusOK || !strings.Contains(body, "Sign out") {
 		s.t.Fatalf("sign-in as %s: %d\n%s", login, code, body)
@@ -100,10 +108,9 @@ func (b *browser) post(path string, form url.Values) (int, string) {
 
 func TestSignInRequiredAndWrongPasswordRefused(t *testing.T) {
 	s := newSite(t)
-	s.user("jake", "")
-	jar, _ := cookiejar.New(nil)
-	b := &browser{s: s, c: &http.Client{Jar: jar}}
-	if _, body := b.get("/users"); !strings.Contains(body, "Sign in") || strings.Contains(body, "no value") {
+	s.user("jake")
+	b := s.newBrowser()
+	if _, body := b.get("/settings"); !strings.Contains(body, "Sign in") || strings.Contains(body, "no value") {
 		t.Fatalf("unauthenticated page served:\n%s", body)
 	}
 	code, body := b.post("/login", url.Values{"login": {"jake"}, "password": {"nope"}})
@@ -112,105 +119,149 @@ func TestSignInRequiredAndWrongPasswordRefused(t *testing.T) {
 	}
 }
 
-func TestMemberEditsOwnSettingsOnly(t *testing.T) {
+func TestSignUpCreatesAndSignsIn(t *testing.T) {
 	s := newSite(t)
-	s.user("owner", store.RoleOwner)
-	other := s.user("other", "")
-	me := s.user("jake", "")
+	b := s.newBrowser()
+	if _, body := b.get("/login"); !strings.Contains(body, `href="/signup"`) {
+		t.Fatal("sign-in page has no sign-up link")
+	}
+	code, body := b.post("/signup", url.Values{"login": {"jake"}, "display_name": {"Jake"},
+		"password": {"correct horse"}, "confirm": {"different"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "don&#39;t match") || !strings.Contains(body, `value="jake"`) {
+		t.Fatalf("mismatched passwords: %d\n%s", code, body)
+	}
+	code, body = b.post("/signup", url.Values{"login": {"jake"}, "display_name": {"Jake"},
+		"password": {"correct horse"}, "confirm": {"correct horse"}})
+	if code != http.StatusOK || !strings.Contains(body, "Your account is ready") || !strings.Contains(body, "Sign out") {
+		t.Fatalf("sign-up: %d\n%s", code, body)
+	}
+	u, err := s.svc.DB.Admin().UserByLogin(context.Background(), "jake")
+	if err != nil || u.DisplayName != "Jake" {
+		t.Fatalf("user not stored: %+v, %v", u, err)
+	}
+	if !s.svc.Memory.DirExists("users/" + u.ID) {
+		t.Fatal("no memory folder for a signed-up user")
+	}
+	other := s.newBrowser()
+	code, body = other.post("/signup", url.Values{"login": {"JAKE"}, "password": {"another one"}, "confirm": {"another one"}})
+	if code != http.StatusConflict || !strings.Contains(body, "already in use") {
+		t.Fatalf("taken login: %d\n%s", code, body)
+	}
+}
+
+func TestSignUpCanBeClosedOrNeedACode(t *testing.T) {
+	closed := newSiteWith(t, Config{SignupDisabled: true})
+	b := closed.newBrowser()
+	if code, _ := b.get("/signup"); code != http.StatusNotFound {
+		t.Fatalf("closed sign-up page: %d", code)
+	}
+	if code, _ := b.post("/signup", url.Values{"login": {"x"}, "password": {"correct horse"}, "confirm": {"correct horse"}}); code != http.StatusNotFound {
+		t.Fatalf("closed sign-up post: %d", code)
+	}
+	if _, body := b.get("/login"); strings.Contains(body, "/signup") {
+		t.Fatal("closed sign-up still linked")
+	}
+
+	coded := newSiteWith(t, Config{SignupCode: "tuna"})
+	b = coded.newBrowser()
+	form := url.Values{"login": {"jake"}, "password": {"correct horse"}, "confirm": {"correct horse"}, "code": {"kibble"}}
+	if code, _ := b.post("/signup", form); code != http.StatusForbidden {
+		t.Fatalf("wrong code: %d", code)
+	}
+	form.Set("code", "tuna")
+	if code, body := b.post("/signup", form); code != http.StatusOK || !strings.Contains(body, "Your account is ready") {
+		t.Fatalf("right code: %d\n%s", code, body)
+	}
+}
+
+func TestSettingsAreOwnOnly(t *testing.T) {
+	s := newSite(t)
+	other := s.user("other")
+	me := s.user("jake")
+	s.svc.Link(context.Background(), other.ID, "discord", "2")
 	b := s.signIn("jake")
 
-	if code, _ := b.get("/users"); code != http.StatusForbidden {
-		t.Fatalf("member saw the user list: %d", code)
+	// Nothing names another user: the old per-user and list pages are gone.
+	for _, path := range []string{"/users", "/users/" + other.ID} {
+		if code, _ := b.get(path); code != http.StatusNotFound {
+			t.Fatalf("%s: %d", path, code)
+		}
 	}
-	if code, _ := b.get("/users/" + other.ID); code != http.StatusForbidden {
-		t.Fatalf("member saw another user: %d", code)
+	_, body := b.get("/settings")
+	if strings.Contains(body, "other") || strings.Contains(body, ">2<") {
+		t.Fatalf("settings page shows another user:\n%s", body)
 	}
-	b.get("/users/" + me.ID)
-	code, body := b.post("/users/"+me.ID, url.Values{
+	code, body := b.post("/settings", url.Values{
 		"version": {"1"}, "display_name": {"Jake R"}, "timezone": {"Asia/Tokyo"}, "locale": {"en-GB"},
-		"role": {"owner"}, "status": {"active"},
 	})
 	if code != http.StatusOK || !strings.Contains(body, "Settings saved") {
 		t.Fatalf("save: %d\n%s", code, body)
 	}
 	got, _ := s.svc.DB.For(me.ID).Get(context.Background())
-	if got.Timezone != "Asia/Tokyo" || got.DisplayName != "Jake R" || got.Role != store.RoleMember || got.Version != 2 {
+	if got.Timezone != "Asia/Tokyo" || got.DisplayName != "Jake R" || got.Version != 2 {
 		t.Fatalf("stored: %+v", got)
+	}
+	if o, _ := s.svc.DB.For(other.ID).Get(context.Background()); o.Version != 1 {
+		t.Fatalf("other user changed: %+v", o)
 	}
 
 	// The same form submitted again carries an old version and is refused.
-	code, body = b.post("/users/"+me.ID, url.Values{
-		"version": {"1"}, "display_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"},
-	})
+	code, body = b.post("/settings", url.Values{"version": {"1"}, "display_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}})
 	if code != http.StatusConflict || !strings.Contains(body, "changed somewhere else") {
 		t.Fatalf("stale save: %d\n%s", code, body)
 	}
 	// A bad zone is explained and the form keeps what was typed.
-	code, body = b.post("/users/"+me.ID, url.Values{
-		"version": {"2"}, "display_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"},
-	})
+	code, body = b.post("/settings", url.Values{"version": {"2"}, "display_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, "Unknown time zone") || !strings.Contains(body, `value="Typed"`) {
 		t.Fatalf("bad zone: %d\n%s", code, body)
+	}
+	// Unlinking someone else's account by ID does nothing.
+	links, _ := s.svc.DB.For(other.ID).Integrations(context.Background())
+	if code, _ = b.post("/settings/integrations/"+strconv.FormatInt(links[0].ID, 10)+"/delete", url.Values{}); code != http.StatusNotFound {
+		t.Fatalf("unlink other's account: %d", code)
 	}
 }
 
 func TestPostsNeedTheCSRFToken(t *testing.T) {
 	s := newSite(t)
-	me := s.user("jake", "")
+	s.user("jake")
 	b := s.signIn("jake")
-	code, _ := b.post("/users/"+me.ID, url.Values{"csrf": {"forged"}, "version": {"1"}, "display_name": {"x"}})
+	code, _ := b.post("/settings", url.Values{"csrf": {"forged"}, "version": {"1"}, "display_name": {"x"}})
 	if code != http.StatusForbidden {
 		t.Fatalf("forged csrf: %d", code)
 	}
 }
 
-func TestOwnerManagesUsers(t *testing.T) {
+func TestPasswordChangeNeedsTheCurrentOneAndSignsOut(t *testing.T) {
 	s := newSite(t)
-	s.user("owner", store.RoleOwner)
-	b := s.signIn("owner")
-	b.get("/users")
-
-	code, body := b.post("/users", url.Values{"login": {"newbie"}, "display_name": {"New Person"}, "role": {"member"}})
-	if code != http.StatusOK || !strings.Contains(body, "User created") {
-		t.Fatalf("create: %d\n%s", code, body)
-	}
-	u, err := s.svc.DB.Admin().UserByLogin(context.Background(), "newbie")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, body = b.post("/users", url.Values{"login": {"newbie"}}); code != http.StatusConflict || !strings.Contains(body, "already in use") {
-		t.Fatalf("duplicate login: %d\n%s", code, body)
-	}
-
-	if code, body = b.post("/users/"+u.ID+"/integrations", url.Values{"connector": {"discord"}, "account": {"42"}}); !strings.Contains(body, "Account linked") {
-		t.Fatalf("link: %d\n%s", code, body)
-	}
-	if id, _ := s.svc.DB.Admin().Resolve(context.Background(), "discord", "42"); id != u.ID {
-		t.Fatalf("link not stored: %q", id)
-	}
-
-	if code, body = b.post("/users/"+u.ID+"/delete", url.Values{"confirm_login": {"wrong"}}); code != http.StatusBadRequest {
-		t.Fatalf("delete with wrong confirmation: %d\n%s", code, body)
-	}
-	if code, body = b.post("/users/"+u.ID+"/delete", url.Values{"confirm_login": {"newbie"}}); code != http.StatusOK || strings.Contains(body, "New Person") {
-		t.Fatalf("delete: %d\n%s", code, body)
-	}
-}
-
-func TestPasswordChangeSignsOut(t *testing.T) {
-	s := newSite(t)
-	me := s.user("jake", "")
+	s.user("jake")
 	b := s.signIn("jake")
-	b.get("/users/" + me.ID)
-	if code, body := b.post("/users/"+me.ID+"/password", url.Values{"password": {"a new password"}, "confirm": {"different"}}); code != http.StatusBadRequest {
-		t.Fatalf("mismatch: %d\n%s", code, body)
+	form := url.Values{"current": {"wrong"}, "password": {"a new password"}, "confirm": {"a new password"}}
+	if code, _ := b.post("/settings/password", form); code != http.StatusBadRequest {
+		t.Fatalf("wrong current password: %d", code)
 	}
-	_, body := b.post("/users/"+me.ID+"/password", url.Values{"password": {"a new password"}, "confirm": {"a new password"}})
+	form.Set("current", "correct horse")
+	_, body := b.post("/settings/password", form)
 	if !strings.Contains(body, "Sign in") {
 		t.Fatalf("still signed in after a password change:\n%s", body)
 	}
 	if _, err := s.svc.Authenticate(context.Background(), "jake", "a new password"); err != nil {
 		t.Fatal("new password not stored")
+	}
+}
+
+func TestDeleteOwnAccount(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.signIn("jake")
+	if code, _ := b.post("/settings/delete", url.Values{"confirm_login": {"someone"}}); code != http.StatusBadRequest {
+		t.Fatalf("wrong confirmation: %d", code)
+	}
+	if _, body := b.post("/settings/delete", url.Values{"confirm_login": {"jake"}}); !strings.Contains(body, "Sign in") {
+		t.Fatalf("not signed out after deleting:\n%s", body)
+	}
+	if _, err := s.svc.DB.Admin().User(context.Background(), me.ID); err == nil {
+		t.Fatal("account not deleted")
 	}
 }
 

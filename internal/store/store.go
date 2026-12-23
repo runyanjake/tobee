@@ -53,6 +53,12 @@ func Open(path string) (*DB, error) {
 
 func (d *DB) Close() error { return d.sql.Close() }
 
+// Ping reports whether the database is open and its schema readable.
+func (d *DB) Ping(ctx context.Context) error {
+	var v int
+	return d.sql.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&v)
+}
+
 // Admin is the operator handle: user CRUD, account linking, logins.
 func (d *DB) Admin() *Admin { return &Admin{db: d.sql} }
 
@@ -60,6 +66,8 @@ func (d *DB) Admin() *Admin { return &Admin{db: d.sql} }
 func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} }
 
 // migrations are append-only: an applied one is never edited (D-059).
+// users.role is no longer read or written (D-063); it stays until a later
+// release drops it, so a service still on an older build keeps working.
 var migrations = []string{
 	// 1: users, linked accounts, web logins.
 	`CREATE TABLE users (

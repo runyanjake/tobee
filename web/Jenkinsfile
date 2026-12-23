@@ -17,6 +17,9 @@ pipeline {
     WEB_URL = 'https://tobee.whitney.rip'
     // Traefik serves HTTPS, so the sign-in cookie is Secure.
     WEB_SECURE_COOKIE = 'true'
+    // Self sign-up (D-063). For an invite code, add a Secret text credential
+    // and bind it here: WEB_SIGNUP_CODE = credentials('tobee-signup-code').
+    WEB_SIGNUP = 'true'
     LOG_LEVEL = 'info'
   }
 
@@ -55,6 +58,8 @@ pipeline {
           cat > web/.env.web <<EOF
 WEB_ADDR=:8080
 WEB_SECURE_COOKIE=${WEB_SECURE_COOKIE}
+WEB_SIGNUP=${WEB_SIGNUP}
+WEB_SIGNUP_CODE=${WEB_SIGNUP_CODE:-}
 DATA_DIR=data
 TZ=${TZ}
 LOG_LEVEL=${LOG_LEVEL}

@@ -12,7 +12,7 @@ import (
 	"github.com/runyanjake/tobee/internal/users"
 )
 
-func TestUserCommandBootstrapsAnOwner(t *testing.T) {
+func TestUserCommandManagesUsersFromTheBackend(t *testing.T) {
 	users.Iterations = 1000
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "tobee.db"))
@@ -32,19 +32,22 @@ func TestUserCommandBootstrapsAnOwner(t *testing.T) {
 		return out.String()
 	}
 
-	run("correct horse\n", "create", "jake", "-name", "Jake", "-role", "owner", "-password-stdin")
+	run("correct horse\n", "create", "jake", "-name", "Jake", "-password-stdin")
 	run("", "link", "jake", "discord", "123")
-	if out := run("", "list"); !strings.Contains(out, "jake") || !strings.Contains(out, "owner") {
+	run("", "disable", "jake")
+	if out := run("", "list"); !strings.Contains(out, "jake") || !strings.Contains(out, "disabled") {
 		t.Fatalf("list:\n%s", out)
 	}
+	run("", "enable", "jake")
 	if _, err := svc.Authenticate(ctx, "jake", "correct horse"); err != nil {
 		t.Fatal("password not set")
 	}
 	if id, _ := db.Admin().Resolve(ctx, "discord", "123"); id == "" {
 		t.Fatal("account not linked")
 	}
-	if err := runUser(ctx, svc, []string{"delete", "jake"}, nil, &bytes.Buffer{}); err == nil {
-		t.Fatal("deleted the last owner")
+	run("", "delete", "jake")
+	if _, err := db.Admin().UserByLogin(ctx, "jake"); err == nil {
+		t.Fatal("user not deleted")
 	}
 	if err := runUser(ctx, svc, []string{"frobnicate"}, nil, &bytes.Buffer{}); err == nil {
 		t.Fatal("unknown command accepted")

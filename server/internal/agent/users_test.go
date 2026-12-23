@@ -44,7 +44,7 @@ func TestTurnUsesTheUsersCurrentTimezone(t *testing.T) {
 
 	set := u.Settings
 	set.Timezone = "Asia/Tokyo"
-	if _, err := svc.Update(context.Background(), u, u.ID, u.Version, set); err != nil {
+	if _, err := svc.Update(context.Background(), u.ID, u.Version, set); err != nil {
 		t.Fatal(err)
 	}
 	h.llm.script(call{name: "reply", args: `{"spoken":"Noon."}`})
@@ -58,13 +58,7 @@ func TestTurnUsesTheUsersCurrentTimezone(t *testing.T) {
 // A disabled user's message is dropped before the model sees it.
 func TestDisabledUserIsNotAnswered(t *testing.T) {
 	svc, u := usersFixture(t)
-	owner, err := svc.Create(context.Background(), users.NewUser{Login: "owner", Role: store.RoleOwner})
-	if err != nil {
-		t.Fatal(err)
-	}
-	set := u.Settings
-	set.Status = store.StatusDisabled
-	if _, err := svc.Update(context.Background(), owner, u.ID, u.Version, set); err != nil {
+	if err := svc.SetStatus(context.Background(), u.ID, store.StatusDisabled); err != nil {
 		t.Fatal(err)
 	}
 	h := newHarness(t)

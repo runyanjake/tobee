@@ -1,5 +1,5 @@
-// Command tobee-web is the settings web app: users sign in to change their
-// settings, owners manage users. It runs as its own service next to the
+// Command tobee-web is the settings web app: people sign up and manage their
+// own account (D-063). It runs as its own service next to the
 // agent and shares only the database and the memory root with it; the agent
 // picks up a change by its settings version on the user's next message.
 package main
@@ -40,6 +40,9 @@ func main() {
 	srv, err := site.New(site.Config{
 		Users:        &users.Service{DB: db, Memory: memFS, DefaultTimezone: envOr("TZ", "UTC")},
 		SecureCookie: strings.EqualFold(os.Getenv("WEB_SECURE_COOKIE"), "true"),
+		// Sign-up is open unless WEB_SIGNUP=false; WEB_SIGNUP_CODE gates it.
+		SignupDisabled: strings.EqualFold(os.Getenv("WEB_SIGNUP"), "false"),
+		SignupCode:     os.Getenv("WEB_SIGNUP_CODE"),
 	})
 	if err != nil {
 		fatal("web: init failed", err)

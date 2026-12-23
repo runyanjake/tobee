@@ -11,8 +11,7 @@
   <a class="brand" href="/">tobee</a>
   {{with .Me}}
   <nav>
-    <a href="/users/{{.ID}}">My settings</a>
-    {{if eq .Role "owner"}}<a href="/users">Users</a>{{end}}
+    <a href="/settings">Settings</a>
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <button type="submit" class="link">Sign out ({{.Login}})</button>
