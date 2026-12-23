@@ -14,6 +14,7 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"github.com/runyanjake/tobee/internal/authz"
 	"github.com/runyanjake/tobee/internal/sandboxfs"
 	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/telemetry"
@@ -108,6 +109,7 @@ func main() {
 	}
 	directory := users.NewDirectory(db)
 	engine.SetIdentities(directory.Person)
+	engine.SetAuthz(&authz.Checker{Users: directory})
 	linker := &linking.Confirmer{Users: userSvc}
 	memoryserver.MigrateReserved(memFS)
 
@@ -121,7 +123,7 @@ func main() {
 	instructions := func(name string) string { return readServerPrompt(promptsDir, name) }
 
 	if token := os.Getenv("DISCORD_TOKEN"); token != "" {
-		bot, err := discord.New(discord.Config{Token: token, ChannelID: os.Getenv("DISCORD_CHANNEL_ID")})
+		bot, err := discord.New(discord.Config{Token: token})
 		if err != nil {
 			fatal("discord: init failed", err)
 		}

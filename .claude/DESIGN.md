@@ -111,12 +111,12 @@ flowchart LR
 
 | Source | Kind | Actor | Origin | Admission |
 |---|---|---|---|---|
-| `discord` | `message` | author ID / display name | `discord:<channel>` | Addressed messages only (below). `DISCORD_CHANNEL_ID` and `DISCORD_ALLOWED_USERS` narrow further. |
+| `discord` | `message` | author ID / display name | `discord:<channel>` | Addressed messages only (below). `DISCORD_ALLOWED_USERS` narrows further; admission then needs a server message to be in one of the sender's channels. |
 | `email` | `message` | sender address | `email:<sender>`, thread = Message-ID | `EMAIL_ALLOWED` (required). Unlisted mail is never fetched past the envelope and stays unread. |
 | `schedule` | `timer` | the job creator | the creating channel | Always |
 | `mcp_<server>` | `notification` | none | `_REPLY_TO` | Server must be `_TRUSTED` |
 
-- **Discord addressing** (D-032). Drops messages from bots and from itself. `DISCORD_CHANNEL_ID`, when set, admits that channel and its threads; DMs are never scoped out. A message is then addressed if any rule matches, checked in this order:
+- **Discord addressing** (D-032). Drops messages from bots and from itself, and answers a link code before anything else. A server message carries `Rooms` (its channel, plus the parent for a thread) for the admission channel check; a DM carries none. A message is then addressed if any rule matches, checked in this order:
 
   | Rule | `addressed_by` | Test |
   |---|---|---|
@@ -527,13 +527,19 @@ web app ──UpdateSettings(expect=v)──► users row (settings_version v+1)
 agent turn ──Version()── same? use cache ───┘  moved? Get() and re-cache
 ```
 
-The check runs once per turn in `Runtime.admit`, before the system prompt is built: a disabled user is dropped there, and the user's zone stamps `<context>`. A user who is not in the database (an unlinked account) gets instance defaults.
+The check runs once per turn in `Runtime.admit`, before the system prompt is built: a disabled user is dropped there, and the user's zone stamps `<context>`. An unlinked account never gets here: admission drops it at ingest (D-053).
 
 ### Permission layer (D-053)
 
 `internal/authz` is the only place that decides whether something may happen. It is called at three points, and nothing skips it:
 
-1. **Admission.** An event resolves to a user (D-051), and that user must be `active` and inside their rate limit. Allowlists stop being per-source code and become rows. An unknown account is dropped before it is queued, and `authz: denied` is logged with `reason=unknown_account`.
+1. **Admission** (built, PWS-118). `ingest.Engine` calls `authz.Checker.Admit` after identity resolution, dedup and the env allowlist, before enqueue. Steps, stopping at the first failure:
+   1. The person must be a user ID the `users.Directory` knows, else `unknown_account`.
+   2. The user must be `active`, else `disabled_user`.
+   3. If the event's connector is a registered feature (`users.Features`), it must be enabled for the user, else `feature_disabled`. Scheduler events carry the connector they deliver to, so a Discord reminder is dropped while Discord is off.
+   4. A Discord event with `Rooms` (a server message) must share one with the user's channels, else `channel_not_allowed`. DMs pass.
+
+   Each drop counts against the source and logs one `authz: denied` line with `stage=admission`, `reason`, `source`, `connector`, `user`, `actor`. An event with no actor at all (an MCP resource notification) skips the check, as it skips the allowlist. Link codes are confirmed by the connector before emit, so they never reach it. Rate limits are not built, and the env allowlists remain until they're removed.
 2. **Every tool call**, before it runs: `Authorize(user, tool, args)` checks the server grant (`mcp_servers`, D-020), the area grant (`workspace_areas`), resource ownership (a reminder ID, a memory URI, a parked task, a webhook name must belong to this user), and `shared/` writes (none from users; backend only, D-063). Destructive calls still go through the D-029 confirmation after this check, and only the asking user's answer resumes them.
 3. **Resume.** A parked task resumes only on a message from its own user. A reply key also carries the user ID.
 
@@ -562,7 +568,7 @@ Input ─► Authorize ─► Work (loop: plan · tool calls, each authorized) �
 
 ### Discord and other connectors (D-058)
 
-The bot token, application ID and gateway connection are app-level and stay in env. Everything that says *who* or *where to post for whom* moves to `user_integrations.config`. `discord_send_message` sends only to one of the user's named webhooks or allowed channels, chosen by name, never to a raw channel ID. `email_send` sends only to the user's own `recipients`. `DISCORD_CHANNEL_ID` stays as an instance-wide narrowing for guild chatter. `DISCORD_ALLOWED_USERS` and `EMAIL_ALLOWED` go away, because a linked, active user is the allowlist.
+The bot token, application ID and gateway connection are app-level and stay in env. Everything that says *who* or *where to post for whom* moves to `user_integrations.config`. `discord_send_message` sends only to one of the user's named webhooks or allowed channels, chosen by name, never to a raw channel ID. `email_send` sends only to the user's own `recipients`. `DISCORD_CHANNEL_ID` is gone: each user's channel list scopes guild chatter at admission (PWS-118). `DISCORD_ALLOWED_USERS` and `EMAIL_ALLOWED` go away, because a linked, active user is the allowlist.
 
 ### Rollout without inconsistent data (D-059)
 
