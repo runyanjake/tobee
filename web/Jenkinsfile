@@ -13,10 +13,9 @@ pipeline {
 
     // Default zone for new users (D-055).
     TZ = 'America/Los_Angeles'
-    // Host port the app is published on. It binds to 127.0.0.1: a reverse
-    // proxy terminates TLS in front of it.
-    WEB_PORT = '8085'
-    // The proxy serves HTTPS, so the sign-in cookie is Secure.
+    // Public URL, routed by the host's Traefik (labels in web/docker-compose.yml).
+    WEB_URL = 'https://tobee.whitney.rip'
+    // Traefik serves HTTPS, so the sign-in cookie is Secure.
     WEB_SECURE_COOKIE = 'true'
     LOG_LEVEL = 'info'
   }
@@ -61,6 +60,9 @@ TZ=${TZ}
 LOG_LEVEL=${LOG_LEVEL}
 EOF
           docker compose -f "$COMPOSE_FILE" config -q
+          # Traefik owns this network; the web app is unreachable without it.
+          docker network inspect traefik >/dev/null 2>&1 \
+            || { echo "docker network 'traefik' not found: start Traefik first" >&2; exit 1; }
         '''
       }
     }
@@ -112,6 +114,13 @@ EOF
             echo "data shared with the agent: $web_data"
           else
             echo "agent not running; web data: $web_data"
+          fi
+          # End to end through Traefik. A warning, not a failure: the first
+          # deploy can come up before DNS or the certificate is ready.
+          if command -v curl >/dev/null && curl -sf -m 10 "$WEB_URL/healthz" >/dev/null; then
+            echo "reachable at $WEB_URL"
+          else
+            echo "WARNING: $WEB_URL/healthz not reachable yet (DNS, certificate or Traefik routing)" >&2
           fi
           echo "smoke test passed"
         '''

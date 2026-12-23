@@ -8,7 +8,15 @@
 # The agent's data directory is mounted here too: the web app writes users and
 # settings to data/tobee.db, and the agent re-reads a user's settings on their
 # next message when the settings version has moved (D-055, D-056).
+#
+# Served at https://tobee.whitney.rip through the host's Traefik, which owns
+# the external `traefik` network and terminates TLS (Let's Encrypt). No host
+# port is published: Traefik reaches the container over that network.
 name: tobee-web
+
+networks:
+  traefik:
+    external: true
 
 services:
   tobee-web:
@@ -18,11 +26,16 @@ services:
     env_file:
       - path: .env.web
         required: false
-    ports:
-      # Bound to localhost: put a TLS-terminating reverse proxy in front and set
-      # WEB_SECURE_COOKIE=true. Override WEB_BIND to expose it elsewhere.
-      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    networks:
+      - traefik
     volumes:
       # Same host directory as the agent's compose files in server/
       - /pwspool/software/tobee:/app/data
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik
+      - traefik.http.routers.tobee.rule=Host(`tobee.whitney.rip`)
+      - traefik.http.routers.tobee.tls=true
+      - traefik.http.routers.tobee.tls.certresolver=lets-encrypt
+      - traefik.http.services.tobee.loadbalancer.server.port=8080
     restart: unless-stopped
