@@ -19,7 +19,7 @@ import (
 	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/telemetry"
 	"github.com/runyanjake/tobee/internal/users"
-	"github.com/runyanjake/tobee/web/server"
+	"github.com/runyanjake/tobee/web/internal/site"
 )
 
 func main() {
@@ -37,7 +37,7 @@ func main() {
 	if err != nil {
 		fatal("memory: init failed", err)
 	}
-	site, err := server.New(server.Config{
+	srv, err := site.New(site.Config{
 		Users:        &users.Service{DB: db, Memory: memFS, DefaultTimezone: envOr("TZ", "UTC")},
 		SecureCookie: strings.EqualFold(os.Getenv("WEB_SECURE_COOKIE"), "true"),
 	})
@@ -47,7 +47,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := site.Serve(ctx, envOr("WEB_ADDR", ":8080")); err != nil {
+	if err := srv.Serve(ctx, envOr("WEB_ADDR", ":8080")); err != nil {
 		fatal("web: serve failed", err)
 	}
 	slog.Info("web: stopped")

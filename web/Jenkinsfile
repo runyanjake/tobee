@@ -100,6 +100,19 @@ EOF
           done
           docker exec "$cid" wget -qO- http://127.0.0.1:8080/login | grep -q "Sign in" \
             || { echo "sign-in page not served" >&2; exit 1; }
+          # Both services must read and write the same data directory: the
+          # web app's users and settings are only seen by the agent through it.
+          mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
+          web_data="$(mount "$cid")"
+          agent="$(docker ps -q --filter label=com.docker.compose.project=tobee --filter label=com.docker.compose.service=tobee)"
+          if [ -n "$agent" ]; then
+            agent_data="$(mount "$agent")"
+            [ "$web_data" = "$agent_data" ] \
+              || { echo "data mismatch: web uses $web_data, agent uses $agent_data" >&2; exit 1; }
+            echo "data shared with the agent: $web_data"
+          else
+            echo "agent not running; web data: $web_data"
+          fi
           echo "smoke test passed"
         '''
       }

@@ -23,7 +23,7 @@ tobee is a self-hosted personal AI assistant, written in Go as one long-running 
 
 ## Directory Structure
 
-One Go module at the root. Three areas: `server/` is the agent and the infrastructure it runs on, `web/` is the settings web app, and the root `internal/` holds the only code both use. Go's `internal` rule enforces the split: `server/internal/…` can't be imported from `web/`.
+One Go module at the root. Both services use the same shape, `cmd/<binary>/` for wiring and `internal/` for the code only that service uses. Three areas: `server/` is the agent and the infrastructure it runs on, `web/` is the settings web app, and the root `internal/` holds the only code both use. Go's `internal` rule enforces the split: `server/internal/…` can't be imported from `web/`.
 
 | Path | Purpose |
 |---|---|
@@ -48,7 +48,9 @@ One Go module at the root. Three areas: `server/` is the agent and the infrastru
 | `server/prompts/servers/` | MCP `instructions` for each built-in server, one file per server name. |
 | `server/prompts/state/` | `turn.md`: the one directive appended after the user's message. |
 | `server/data/` | Dev runtime state (gitignored): `tobee.db`, `memory/`, `scheduler/jobs/`, `tasks/`, `sessions/`. Prod mounts `/pwspool/software/tobee` here instead. |
-| `web/` | The settings web app, its own service (D-062): `main.go` (`tobee-web`), `server/` (handlers, templates, CSS), `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
+| `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
+| `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
+| `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
 | `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `web_sessions`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
 | `internal/users/` | Shared. User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
@@ -78,7 +80,7 @@ cd server && LLM_BASE_URL=http://localhost:1234/v1 go run ./cmd/tobee
 cd server && docker compose up --build
 
 # Build
-go build ./server/cmd/tobee ./web
+go build ./server/cmd/tobee ./web/cmd/tobee-web
 
 # Test
 go test ./...
@@ -101,7 +103,7 @@ cd server && go run ./cmd/tobee user link jake discord 264301820258680834
 cd server && go run ./cmd/tobee user list
 
 # Settings web app (web/): http://localhost:8080. Point it at the agent's data.
-DATA_DIR=server/data WEB_ADDR=:8080 go run ./web
+DATA_DIR=server/data WEB_ADDR=:8080 go run ./web/cmd/tobee-web
 docker build -f web/Dockerfile --target lint .   # web CI lint stage
 docker build -f web/Dockerfile --target test .   # web CI test stage
 docker compose -f web/docker-compose.yml up -d --build   # prod; its Jenkins job uses web/Jenkinsfile
@@ -200,11 +202,11 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
   - the workspace area list appended to its instructions
 - Prompts are baked into the prod image (a rebuild ships changes). Dev compose bind-mounts them (a restart picks up changes).
 - LLM settings and calls follow the AI style guide shared by every app on the host's model servers: `ai/STYLE_GUIDE.md` in `olomana-repo` (D-050).
-- `.env` is the config surface. New agent variables go in `server/.env.example` with a one-line comment and are read in `server/cmd/tobee/main.go`. Anything the prod deploy needs also goes in `server/.env.prod.example` and `server/Jenkinsfile`'s rendered env file. Web app variables go in `web/.env.example`, `web/main.go` and `web/Jenkinsfile`.
+- `.env` is the config surface. New agent variables go in `server/.env.example` with a one-line comment and are read in `server/cmd/tobee/main.go`. Anything the prod deploy needs also goes in `server/.env.prod.example` and `server/Jenkinsfile`'s rendered env file. Web app variables go in `web/.env.example`, `web/cmd/tobee-web/main.go` and `web/Jenkinsfile`.
 - Infrastructure the app runs on (containers, the LLM sidecar, data volumes, and any future database or cache service) is defined in `server/`'s compose files. The web app's compose file only starts the web app and mounts the same data directory.
 - One instance, one wall clock: `TZ` pins `time.Local` at boot and `<context>` carries `tz`. Times a person reads are local; don't reintroduce `.UTC()` in user-facing text (D-031).
 - Per-user values (time zone, allowlists, integrations, feature flags) are user settings, not env (D-056, D-058). Env holds only app-level config: bot token, the agent's mailbox, LLM, defaults.
-- A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/server/templates/user.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
+- A user setting is a column on `users`, added by a new numbered migration in `internal/store` (never by editing an applied one), validated in `users.Service`, shown in `web/internal/site/templates/user.html`, and read by the agent from `users.Directory.Current`, never from its own copy. Writes go through `UpdateSettings`, which bumps the version the agent checks (D-061).
 - The two services deploy independently and in any order, and whichever boots first runs pending migrations. A migration must therefore be additive (new tables, or new columns with defaults), so the service still on the older build keeps working until it redeploys. Never rename or drop a column in the same release that stops using it.
 - The web app and the agent are separate services (D-062). The web app never calls the agent; anything the agent needs from it goes through the database. Web pages are server-rendered with `html/template`; every POST form carries the `csrf` field, and every rule about who may change what lives in `users.Service`, not in a handler.
 - TODO: The runtime image has no `USER` directive, so the container runs as root. Decide whether non-root is required.

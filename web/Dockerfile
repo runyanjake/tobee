@@ -9,17 +9,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o tobee-web ./web
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o tobee-web ./web/cmd/tobee-web
 
 # --- lint (CI-only): docker build -f web/Dockerfile --target lint . ---
 FROM builder AS lint
-RUN test -z "$(gofmt -l web internal/store internal/users)" \
- || { echo "gofmt needed:" >&2; gofmt -l web internal/store internal/users >&2; exit 1; }
-RUN go vet ./web/... ./internal/store/... ./internal/users/...
+RUN test -z "$(gofmt -l web internal)" \
+ || { echo "gofmt needed:" >&2; gofmt -l web internal >&2; exit 1; }
+RUN go vet ./web/... ./internal/...
 
 # --- test (CI-only): docker build -f web/Dockerfile --target test . ---
 FROM builder AS test
-RUN go test ./web/... ./internal/store/... ./internal/users/...
+RUN go test ./web/... ./internal/...
 
 # --- runtime image ---
 FROM alpine:3.20
