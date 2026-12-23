@@ -3,11 +3,18 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/runyanjake/tobee/internal/event"
 	"github.com/runyanjake/tobee/internal/scope"
 	"github.com/runyanjake/tobee/server/internal/llm"
 	"github.com/runyanjake/tobee/server/internal/mcphost"
@@ -116,19 +123,87 @@ func TestPingsRole(t *testing.T) {
 	}
 }
 
-func TestInScopeAllowsDMsWhenAChannelIsConfigured(t *testing.T) {
-	b, err := New(Config{Token: "test", ChannelID: "c-allowed"})
+type sentMessages struct {
+	mu   sync.Mutex
+	urls []string
+}
+
+func (s *sentMessages) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	s.urls = append(s.urls, req.URL.Path)
+	s.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(`{"id":"sent-1"}`)), Request: req}, nil
+}
+
+func offlineBot(t *testing.T) (*Bot, *sentMessages, *[]event.Event) {
+	t.Helper()
+	b, err := New(Config{Token: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.session.State.User = &discordgo.User{ID: "botid"}
+	sent := &sentMessages{}
+	b.session.Client = &http.Client{Transport: sent}
+	var got []event.Event
+	b.emit = func(ev event.Event) { got = append(got, ev) }
+	return b, sent, &got
+}
+
+func TestMessageRooms(t *testing.T) {
+	b, _, got := offlineBot(t)
+	b.cacheChannel("c1", channelInfo{at: time.Now()})
+	b.cacheChannel("thread-1", channelInfo{isThread: true, parentID: "c1", at: time.Now()})
+
 	dm := msg("hi")
 	dm.GuildID = ""
 	dm.ChannelID = "dm-channel"
-	if !b.inScope(b.session, dm) {
-		t.Fatal("inScope(DM) = false, want true")
+	inChannel := msg("tobee, hi")
+	inThread := msg("tobee, hi")
+	inThread.ChannelID = "thread-1"
+	for i, m := range []*discordgo.MessageCreate{dm, inChannel, inThread} {
+		m.ID = fmt.Sprintf("m%d", i)
+		m.Author = &discordgo.User{ID: "111", Username: "jake"}
+		b.onMessageCreate(b.session, m)
 	}
-	if !b.inScope(b.session, &discordgo.MessageCreate{Message: &discordgo.Message{GuildID: "g1", ChannelID: "c-allowed"}}) {
-		t.Fatal("inScope(configured channel) = false, want true")
+
+	want := [][]string{nil, {"c1"}, {"thread-1", "c1"}}
+	if len(*got) != len(want) {
+		t.Fatalf("emitted %d events, want %d", len(*got), len(want))
+	}
+	for i, ev := range *got {
+		if !slices.Equal(ev.Rooms, want[i]) {
+			t.Fatalf("event %d Rooms = %v, want %v", i, ev.Rooms, want[i])
+		}
+	}
+}
+
+func TestLinkCodeDMIsInterceptedBeforeEmit(t *testing.T) {
+	b, sent, got := offlineBot(t)
+	var linked []string
+	b.SetLinker(func(_ context.Context, account, text string, private bool) (string, bool) {
+		if !strings.Contains(text, "CODE") {
+			return "", false
+		}
+		linked = append(linked, fmt.Sprintf("%s private=%v", account, private))
+		return "Linked.", true
+	})
+
+	m := msg("CODE")
+	m.ID = "m1"
+	m.GuildID = ""
+	m.ChannelID = "dm-channel"
+	m.Author = &discordgo.User{ID: "999", Username: "newcomer"}
+	b.onMessageCreate(b.session, m)
+
+	if len(*got) != 0 {
+		t.Fatalf("emitted %v, want the link code kept from admission", *got)
+	}
+	if !slices.Equal(linked, []string{"999 private=true"}) {
+		t.Fatalf("linker calls = %v", linked)
+	}
+	if len(sent.urls) != 1 || !strings.Contains(sent.urls[0], "/channels/dm-channel/messages") {
+		t.Fatalf("sent = %v, want one reply in the DM", sent.urls)
 	}
 }
 

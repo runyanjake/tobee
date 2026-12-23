@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/runyanjake/tobee/internal/authz"
 	"github.com/runyanjake/tobee/internal/event"
 )
 
@@ -37,6 +38,7 @@ const dedupSize = 1024
 type Engine struct {
 	sink   Sink
 	people func(connector, account string) string
+	authz  *authz.Checker
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -64,6 +66,12 @@ func (e *Engine) SetIdentities(d func(connector, account string) string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.people = d
+}
+
+func (e *Engine) SetAuthz(c *authz.Checker) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.authz = c
 }
 
 func New(sink Sink) *Engine {
@@ -210,6 +218,7 @@ func (e *Engine) admit(r *running, ev event.Event) {
 	if set, ok := e.allow[ev.Source]; ok && ev.Actor.ID != "" {
 		allowed = set[strings.ToLower(ev.Actor.ID)]
 	}
+	checker := e.authz
 	e.mu.Unlock()
 
 	if duplicate {
@@ -221,6 +230,15 @@ func (e *Engine) admit(r *running, ev event.Event) {
 		slog.Warn("ingest: sender not admitted; dropping",
 			"source", ev.Source, "actor", ev.Actor.ID, "actor_name", ev.Actor.Name)
 		return
+	}
+	// An event with no actor at all (an MCP resource notification) is operator-configured, not user input; like the allowlist, authz skips it.
+	if checker != nil && (ev.Actor.ID != "" || ev.Actor.Person != "") {
+		if d := checker.Admit(context.Background(), ev); !d.Allow {
+			r.count(false)
+			slog.Warn("authz: denied", "stage", "admission", "reason", d.Reason, "source", ev.Source,
+				"connector", ev.Origin.Connector, "user", d.User.ID, "actor", ev.Actor.ID)
+			return
+		}
 	}
 	if err := e.sink.Enqueue(ev); err != nil {
 		r.count(false)

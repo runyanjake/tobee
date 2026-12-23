@@ -50,7 +50,7 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	}
 
 	var full strings.Builder
-	fmt.Fprintf(&full, "Doing: %s\n", discordDoingLine(connected, connect, r.b.channelID, lastRx))
+	fmt.Fprintf(&full, "Doing: %s\n", discordDoingLine(connected, connect, lastRx))
 	if inbound == 0 {
 		full.WriteString("Done: no inbound messages in window\n")
 	} else {
@@ -70,14 +70,11 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	return full.String(), summary
 }
 
-func discordDoingLine(connected bool, connect time.Time, channel string, lastRx time.Time) string {
+func discordDoingLine(connected bool, connect time.Time, lastRx time.Time) string {
 	if !connected {
 		return "offline"
 	}
 	parts := []string{fmt.Sprintf("connected since %s", connect.Format(time.RFC3339))}
-	if channel != "" {
-		parts = append(parts, fmt.Sprintf("channel=%s", channel))
-	}
 	if !lastRx.IsZero() {
 		parts = append(parts, fmt.Sprintf("last RX %s", lastRx.Format(time.RFC3339)))
 	}

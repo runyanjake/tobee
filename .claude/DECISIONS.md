@@ -170,7 +170,7 @@ The next free ID is **D-066**.
 **Cost:** one zone per instance.
 
 ### D-032 Discord addressing rules
-*In force; `DISCORD_ALLOWED_USERS` is to be replaced by D-053 and D-058.* A message is for tobee if it is a DM, mentions it, replies to it, names it, pings a role it holds, or is in a thread it belongs to. Each rule names itself in the log. `DISCORD_CHANNEL_ID` scopes guild channels only.
+*In force; `DISCORD_ALLOWED_USERS` is to be replaced by D-053 and D-058.* A message is for tobee if it is a DM, mentions it, replies to it, names it, pings a role it holds, or is in a thread it belongs to. Each rule names itself in the log. Which server channels are answered is the sender's own channel list, checked at admission (D-058); DMs are never scoped out.
 **Why:** role pings and DMs were being dropped as ambient chatter.
 **Cost:** role and thread checks need cached lookups, and every DM is a turn.
 
@@ -269,7 +269,7 @@ The next free ID is **D-066**.
 Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built).
 
 ### D-051 The user ID is the root key
-*Partly built (PWS-109, PWS-112): ingest resolves accounts through `user_integrations`, and a linked user's sessions, memory and reminders key on the user ID; an unlinked account can't set reminders. Not yet: refusing unknown accounts (D-053).* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
+*Built (PWS-109, PWS-112, PWS-118): ingest resolves accounts through `user_integrations`, a linked user's sessions, memory and reminders key on the user ID, and admission drops an unknown account (D-053).* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
 **Why:** each subsystem had chosen its own key, and every mismatch was a cross-user or lost-data bug.
 **Cost:** someone has to create a user before tobee will answer them.
 
@@ -279,7 +279,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** a new dependency, and backups need the database file too.
 
 ### D-053 One permission layer
-*Accepted, not built.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, no user writes to `shared/`; only the backend changes it, D-063), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
+*Partly built (PWS-118): the admission precheck, `authz.Checker.Admit`, runs in `ingest.Engine` before enqueue and drops unknown accounts, inactive users, a disabled feature and a Discord server channel the user hasn't added. Not yet: rate limits, per-tool checks, resume.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, no user writes to `shared/`; only the backend changes it, D-063), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
 **Why:** ownership checks were missing or scattered, and a prompt is never a guard.
 **Cost:** every tool needs an ownership rule, and one without a rule is denied.
 
@@ -304,7 +304,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** a presenter per connector.
 
 ### D-058 Per-user connector settings
-*Accepted, not built.* Webhooks, allowed channels and email recipients are per-user settings. App credentials (bot token, application ID, the agent's mailbox) stay in env. Send tools post only to a destination the user has configured, chosen by name.
+*Partly built (PWS-116, PWS-118): each user's Discord channels are a setting, and admission answers in a server channel only if it (or a thread's parent) is one of the sender's; `DISCORD_CHANNEL_ID` is gone. Not yet: send destinations.* Webhooks, allowed channels and email recipients are per-user settings. App credentials (bot token, application ID, the agent's mailbox) stay in env. Send tools post only to a destination the user has configured, chosen by name.
 **Why:** one user could make tobee post or mail anywhere it could reach.
 **Cost:** users must configure destinations before tobee can post for them.
 
