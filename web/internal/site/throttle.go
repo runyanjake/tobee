@@ -14,11 +14,15 @@ const (
 	firstDelay   = time.Second
 	maxDelay     = 15 * time.Minute
 	forgetAfter  = time.Hour
+	sweepEvery   = time.Minute
+	// firstDelay<<maxDelayShift already exceeds maxDelay; capping the shift
+	// keeps it from overflowing.
+	maxDelayShift = 10
 )
 
 type strike struct {
-	n    int
-	last time.Time
+	count int
+	last  time.Time
 }
 
 type throttle struct {
@@ -58,21 +62,21 @@ func (t *throttle) succeeded(login, ip string) {
 	defer t.mu.Unlock()
 	delete(t.login, login)
 	if s := t.ip[ip]; s != nil {
-		if s.n--; s.n <= 0 {
+		if s.count--; s.count <= 0 {
 			delete(t.ip, ip)
 		}
 	}
 }
 
 func locked(s *strike, free int, now time.Time) bool {
-	if s == nil || s.n < free || now.Sub(s.last) > forgetAfter {
+	if s == nil || s.count < free || now.Sub(s.last) > forgetAfter {
 		return false
 	}
-	return now.Before(s.last.Add(delay(s.n - free)))
+	return now.Before(s.last.Add(delay(s.count - free)))
 }
 
 func delay(over int) time.Duration {
-	if over >= 20 {
+	if over >= maxDelayShift {
 		return maxDelay
 	}
 	return min(firstDelay<<over, maxDelay)
@@ -84,12 +88,12 @@ func bump(m map[string]*strike, key string, now time.Time) {
 		s = &strike{}
 		m[key] = s
 	}
-	s.n++
+	s.count++
 	s.last = now
 }
 
 func (t *throttle) sweep(now time.Time) {
-	if now.Sub(t.swept) < time.Minute {
+	if now.Sub(t.swept) < sweepEvery {
 		return
 	}
 	t.swept = now

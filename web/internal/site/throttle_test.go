@@ -11,13 +11,17 @@ import (
 
 type clock struct{ t time.Time }
 
+func newClock() *clock { return &clock{t: time.Unix(1e9, 0)} }
+
 func (c *clock) now() time.Time          { return c.t }
 func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
-func (s *site) stopClock() *clock {
-	c := &clock{t: time.Unix(1e9, 0)}
+
+func (s *site) freezeClock() *clock {
+	c := newClock()
 	s.app.throttle.now = c.now
 	return c
 }
+
 func signInAs(b *browser, login, pw string) (int, string) {
 	return b.post("/login", url.Values{"email": {login}, "password": {pw}})
 }
@@ -25,7 +29,7 @@ func signInAs(b *browser, login, pw string) (int, string) {
 func TestSignInLockedAfterRepeatedFailures(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
-	c := s.stopClock()
+	c := s.freezeClock()
 	b := s.newBrowser()
 	for i := 0; i < freePerLogin; i++ {
 		if code, _ := signInAs(b, "jake@example.com", "nope"); code != http.StatusUnauthorized {
@@ -60,7 +64,7 @@ func TestSignInLockedAfterRepeatedFailures(t *testing.T) {
 func TestSignInLockedPerIPAcrossLogins(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
-	s.stopClock()
+	s.freezeClock()
 	b := s.newBrowser()
 	for i := 0; i < freePerIP; i++ {
 		signInAs(b, email(strings.Repeat("x", i+1)), "nope")
@@ -73,7 +77,7 @@ func TestSignInLockedPerIPAcrossLogins(t *testing.T) {
 func TestOwnSignInDoesNotCountAgainstIP(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
-	s.stopClock()
+	s.freezeClock()
 	for i := 0; i < freePerIP+1; i++ {
 		s.signIn("jake")
 	}
@@ -81,7 +85,7 @@ func TestOwnSignInDoesNotCountAgainstIP(t *testing.T) {
 
 func TestBackoffForgottenAfterAnHour(t *testing.T) {
 	th := newThrottle()
-	c := &clock{t: time.Unix(1e9, 0)}
+	c := newClock()
 	th.now = c.now
 	for i := 0; i < freePerLogin+10; i++ {
 		c.advance(maxDelay)
@@ -95,7 +99,7 @@ func TestBackoffForgottenAfterAnHour(t *testing.T) {
 	if by := th.attempt("a", "ip"); by != "" {
 		t.Fatalf("not forgotten: %q", by)
 	}
-	if len(th.login) != 1 || th.login["a"].n != 1 {
+	if len(th.login) != 1 || th.login["a"].count != 1 {
 		t.Fatalf("stale count kept: %+v", th.login["a"])
 	}
 }
