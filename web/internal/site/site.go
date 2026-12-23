@@ -332,7 +332,7 @@ func (s *Server) settingsData(r *http.Request, rq request, page string) (map[str
 		if exp, ok := s.cfg.Users.PendingLink(r.Context(), u.ID); ok {
 			data["PendingUntil"] = exp.In(users.Location(u, time.Local))
 		}
-		data["DiscordOn"] = users.Enabled(u, "discord")
+		data["DiscordOn"] = users.Enabled(u, discordFeature)
 		data["InstallURL"] = discordInstallURL(s.cfg.DiscordApplicationID)
 	}
 	return data, nil
@@ -350,6 +350,8 @@ func featureRows(u store.User) []featureRow {
 	}
 	return rows
 }
+
+const discordFeature = "discord"
 
 // Least privilege for what the bot calls: View Channels 1024, Send Messages 2048,
 // Add Reactions 64, Read Message History 65536, Send Messages in Threads 274877906944.
