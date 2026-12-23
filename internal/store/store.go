@@ -54,8 +54,10 @@ func (d *DB) Admin() *Admin { return &Admin{db: d.sql} }
 
 func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} }
 
-// Append-only: never edit an applied migration. users.role is unused but kept
-// until a later release, so an older build of either service keeps working.
+// Append-only: never edit an applied migration. users.role is unused and
+// users.display_name is written but not read; both stay until a later release so
+// an older build of either service keeps working. users.login holds the sign-in
+// email.
 var migrations = []string{
 	`CREATE TABLE users (
 		id               TEXT PRIMARY KEY,
@@ -86,6 +88,9 @@ var migrations = []string{
 		csrf       TEXT NOT NULL,
 		expires_at INTEGER NOT NULL
 	);`,
+	`ALTER TABLE users ADD COLUMN first_name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN last_name TEXT NOT NULL DEFAULT '';
+	UPDATE users SET first_name = display_name;`,
 }
 
 // SQLite returns SQLITE_BUSY without calling the busy handler when two processes

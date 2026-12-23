@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,9 +29,9 @@ func newService(t *testing.T) *Service {
 	return &Service{DB: db, Memory: mem, DefaultTimezone: "America/Los_Angeles"}
 }
 
-func create(t *testing.T, s *Service, login string) store.User {
+func create(t *testing.T, s *Service, email string) store.User {
 	t.Helper()
-	u, err := s.Create(context.Background(), NewUser{Login: login, Password: "correct horse"})
+	u, err := s.Create(context.Background(), NewUser{Email: email, FirstName: "Jake", Password: "correct horse"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,43 +40,56 @@ func create(t *testing.T, s *Service, login string) store.User {
 
 func TestCreateProvisionsDefaultsAndMemory(t *testing.T) {
 	s := newService(t)
-	u := create(t, s, "Jake")
-	if u.Login != "jake" || u.DisplayName != "jake" || u.Status != store.StatusActive ||
+	u := create(t, s, " Jake@Example.com ")
+	if u.Email != "jake@example.com" || u.Name() != "Jake" || u.Status != store.StatusActive ||
 		u.Timezone != "America/Los_Angeles" || u.Locale != "en-US" || u.Version != 1 {
 		t.Fatalf("defaults: %+v", u)
 	}
 	if !s.Memory.DirExists("users/" + u.ID) {
 		t.Fatal("memory folder not provisioned")
 	}
-	if _, err := s.Create(context.Background(), NewUser{Login: "../x"}); err == nil {
-		t.Fatal("bad login accepted")
+	for _, n := range []NewUser{
+		{Email: "jake", FirstName: "Jake"},
+		{Email: "Jake <j@example.com>", FirstName: "Jake"},
+		{Email: "j@localhost", FirstName: "Jake"},
+		{Email: "j2@example.com"},
+		{Email: "j3@example.com", FirstName: "Jake", LastName: strings.Repeat("x", 65)},
+	} {
+		if _, err := s.Create(context.Background(), n); err == nil {
+			t.Errorf("accepted %+v", n)
+		}
 	}
 }
 
-func TestSignUpNeedsAGoodPasswordAndAFreeLogin(t *testing.T) {
+func TestSignUpNeedsAGoodPasswordAndAFreeEmail(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
-	if _, err := s.SignUp(ctx, NewUser{Login: "jake"}); err == nil {
+	jake := NewUser{Email: "jake@example.com", FirstName: "Jake", LastName: "Runyan"}
+	if _, err := s.SignUp(ctx, jake); err == nil {
 		t.Fatal("sign-up without a password")
 	}
-	if _, err := s.SignUp(ctx, NewUser{Login: "jake", Password: "short"}); err == nil {
+	jake.Password = "short"
+	if _, err := s.SignUp(ctx, jake); err == nil {
 		t.Fatal("short password accepted")
 	}
 	if list, _ := s.DB.Admin().Users(ctx); len(list) != 0 {
 		t.Fatal("a refused sign-up left a user behind")
 	}
-	if _, err := s.SignUp(ctx, NewUser{Login: "jake", Password: "correct horse"}); err != nil {
-		t.Fatal(err)
+	jake.Password = "correct horse"
+	u, err := s.SignUp(ctx, jake)
+	if err != nil || u.FirstName != "Jake" || u.LastName != "Runyan" {
+		t.Fatalf("SignUp() = %+v, %v", u, err)
 	}
-	if _, err := s.SignUp(ctx, NewUser{Login: "Jake", Password: "correct horse"}); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("taken login: err = %v", err)
+	jake.Email = "JAKE@example.com"
+	if _, err := s.SignUp(ctx, jake); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("taken email: err = %v", err)
 	}
 }
 
 func TestUsersOnlyTouchTheirOwnRows(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
-	a, b := create(t, s, "a"), create(t, s, "b")
+	a, b := create(t, s, "a@example.com"), create(t, s, "b@example.com")
 	inB, err := s.Link(ctx, b.ID, "discord", "2")
 	if err != nil {
 		t.Fatal(err)
@@ -98,11 +112,11 @@ func TestUsersOnlyTouchTheirOwnRows(t *testing.T) {
 
 func TestBadSettingsAreRefused(t *testing.T) {
 	s := newService(t)
-	u := create(t, s, "jake")
+	u := create(t, s, "jake@example.com")
 	for _, mut := range []func(*store.Settings){
 		func(x *store.Settings) { x.Timezone = "Mars/Olympus" },
 		func(x *store.Settings) { x.Locale = "not a locale" },
-		func(x *store.Settings) { x.DisplayName = "  " },
+		func(x *store.Settings) { x.FirstName = "  " },
 	} {
 		set := u.Settings
 		mut(&set)
@@ -115,20 +129,20 @@ func TestBadSettingsAreRefused(t *testing.T) {
 func TestAuthenticateAndDisable(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
-	u := create(t, s, "jake")
-	if got, err := s.Authenticate(ctx, "JAKE", "correct horse"); err != nil || got.ID != u.ID {
+	u := create(t, s, "jake@example.com")
+	if got, err := s.Authenticate(ctx, " JAKE@example.com", "correct horse"); err != nil || got.ID != u.ID {
 		t.Fatalf("Authenticate() = %+v, %v", got, err)
 	}
-	if _, err := s.Authenticate(ctx, "jake", "wrong"); err == nil {
+	if _, err := s.Authenticate(ctx, "jake@example.com", "wrong"); err == nil {
 		t.Fatal("wrong password accepted")
 	}
-	if !s.VerifyPassword(ctx, "jake", "correct horse") || s.VerifyPassword(ctx, "jake", "nope") {
+	if !s.VerifyPassword(ctx, "jake@example.com", "correct horse") || s.VerifyPassword(ctx, "jake@example.com", "nope") {
 		t.Fatal("VerifyPassword disagrees with Authenticate")
 	}
 	if err := s.SetStatus(ctx, u.ID, store.StatusDisabled); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Authenticate(ctx, "jake", "correct horse"); err == nil {
+	if _, err := s.Authenticate(ctx, "jake@example.com", "correct horse"); err == nil {
 		t.Fatal("disabled user signed in")
 	}
 	if err := s.SetStatus(ctx, u.ID, "banned"); err == nil {
@@ -148,7 +162,7 @@ func TestAuthenticateAndDisable(t *testing.T) {
 func TestLinkMergesTheAccountsOldFolder(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
-	u := create(t, s, "jake")
+	u := create(t, s, "jake@example.com")
 	s.Memory.Write("users/discord/123/notes.md", "old notes")
 	s.Memory.Write("users/discord/123/INDEX.md", "old index")
 	s.Memory.Write("users/"+u.ID+"/INDEX.md", "new index")
@@ -170,7 +184,7 @@ func TestLinkMergesTheAccountsOldFolder(t *testing.T) {
 func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()
-	u := create(t, s, "jake")
+	u := create(t, s, "jake@example.com")
 	s.Link(ctx, u.ID, "discord", "123")
 	d := NewDirectory(s.DB)
 
@@ -210,5 +224,23 @@ func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	}
 	if _, ok := d.Current(ctx, u.ID); ok {
 		t.Fatal("deleted user still current")
+	}
+}
+
+func TestSetEmailMovesTheSignIn(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	if err := s.SetEmail(ctx, u.ID, "not an email"); err == nil {
+		t.Fatal("bad email accepted")
+	}
+	if err := s.SetEmail(ctx, u.ID, "Jake@New.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, "jake@example.com", "correct horse"); err == nil {
+		t.Fatal("old email still signs in")
+	}
+	if got, err := s.Authenticate(ctx, "jake@new.example", "correct horse"); err != nil || got.ID != u.ID {
+		t.Fatalf("Authenticate() = %+v, %v", got, err)
 	}
 }

@@ -18,7 +18,7 @@ func usersFixture(t *testing.T) (*users.Service, store.User) {
 	}
 	t.Cleanup(func() { db.Close() })
 	svc := &users.Service{DB: db, DefaultTimezone: "UTC"}
-	u, err := svc.Create(context.Background(), users.NewUser{Login: "jake"})
+	u, err := svc.Create(context.Background(), users.NewUser{Email: "jake@example.com", FirstName: "Jake"})
 	if err != nil {
 		t.Fatal(err)
 	}

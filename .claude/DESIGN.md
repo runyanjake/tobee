@@ -479,7 +479,8 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 | Column | Type | Default | Replaces |
 |---|---|---|---|
 | `id` | text | generated `u-<uuid>` | `IDENTITY_<NAME>` |
-| `display_name` | text | required at creation | connector display name |
+| `login` | text, unique | required at creation | — (the sign-in email, D-064) |
+| `first_name`, `last_name` | text | first name required at creation | connector display name |
 | `status` | text: `active` / `disabled` | `active` | `DISCORD_ALLOWED_USERS`, `EMAIL_ALLOWED` |
 | `timezone` | IANA zone | instance `TZ` | `TZ` (D-031) |
 | `locale` | BCP 47 | `en-US` | — |
@@ -504,14 +505,14 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 
 ### Provisioning (D-056)
 
-`CreateUser(login, display_name)` runs in one transaction, whether from sign-up or the backend: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. People create themselves through the web app's sign-up; the backend uses the `tobee user …` subcommand. There are no roles: no user can act on another (D-063).
+`CreateUser(email, first_name, last_name)` runs in one transaction, whether from sign-up or the backend: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. People create themselves through the web app's sign-up; the backend uses the `tobee user …` subcommand. There are no roles: no user can act on another (D-063).
 
 ### What is built (PWS-109)
 
-- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
+- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login` holding the sign-in email, `first_name`, `last_name`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063, and `display_name` is written but not read, D-064), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
 - `internal/users`: `Service` holds the rules (sign-up, a user's own name, zone and locale, password, unlink and delete; status and links are backend-only), and `Directory` resolves accounts at ingest and caches settings by version (D-061). `server/internal/userimport` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
-- `tobee user list|create|passwd|link|disable|enable|delete` is the backend's way to change any user's data (D-063).
-- `web/`: the `tobee-web` service (D-062): `/signup`, `/login`, `/settings` (own settings, linked accounts with unlink, password change with the current password, delete account), `/healthz`. No page names a user.
+- `tobee user list|create|email|passwd|link|disable|enable|delete`, each naming the user by email, is the backend's way to change any user's data (D-063).
+- `web/`: the `tobee-web` service (D-062): `/signup` (first and last name, email, password), `/login` (email and password), `/settings` (own name, zone and locale, linked accounts with unlink, password change with the current password, delete account), `/healthz`. No page names a user.
 
 ### Settings sync (D-061)
 

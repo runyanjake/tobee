@@ -98,10 +98,12 @@ docker build -f server/Dockerfile --target lint .   # agent CI lint stage (whole
 docker build -f server/Dockerfile --target test .   # agent CI test stage: go test ./... against the image's GNU grep
 
 # Users sign up in the web app. The backend manages any user from the shell (D-063):
-cd server && echo 'a long password' | go run ./cmd/tobee user create jake -password-stdin
-cd server && go run ./cmd/tobee user link jake discord 264301820258680834
+# Users are named by their sign-in email (D-064).
+cd server && echo 'a long password' | go run ./cmd/tobee user create jake@example.com -first Jake -last Runyan -password-stdin
+cd server && go run ./cmd/tobee user link jake@example.com discord 264301820258680834
+cd server && go run ./cmd/tobee user email jake jake@example.com   # give a pre-D-064 user an email to sign in with
 cd server && go run ./cmd/tobee user list
-cd server && go run ./cmd/tobee user disable jake   # or enable
+cd server && go run ./cmd/tobee user disable jake@example.com   # or enable
 
 # Settings web app (web/): http://localhost:8080. Point it at the agent's data.
 DATA_DIR=server/data WEB_ADDR=:8080 go run ./web/cmd/tobee-web

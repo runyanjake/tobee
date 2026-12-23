@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/mail"
 	"regexp"
 	"strings"
 	"time"
@@ -23,25 +24,26 @@ type Service struct {
 }
 
 type NewUser struct {
-	Login       string
-	DisplayName string
-	Password    string
+	Email     string
+	FirstName string
+	LastName  string
+	Password  string
 }
 
-var loginRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
-
-func ValidLogin(login string) bool { return loginRe.MatchString(login) }
+func validEmail(email string) error {
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || a.Name != "" || len(email) > 254 || !strings.Contains(email[strings.LastIndex(email, "@")+1:], ".") {
+		return fmt.Errorf("enter a valid email address")
+	}
+	return nil
+}
 
 func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
-	login := strings.ToLower(strings.TrimSpace(n.Login))
-	if !loginRe.MatchString(login) {
-		return store.User{}, fmt.Errorf("login must be 1-32 characters of a-z, 0-9, '.', '_' or '-'")
+	email := store.NormalizeEmail(n.Email)
+	if err := validEmail(email); err != nil {
+		return store.User{}, err
 	}
-	name := strings.TrimSpace(n.DisplayName)
-	if name == "" {
-		name = login
-	}
-	set := s.DefaultSettings(name)
+	set := s.DefaultSettings(strings.TrimSpace(n.FirstName), strings.TrimSpace(n.LastName))
 	if err := validate(set); err != nil {
 		return store.User{}, err
 	}
@@ -52,7 +54,7 @@ func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
 			return store.User{}, err
 		}
 	}
-	u, err := s.DB.Admin().CreateUser(ctx, login, set, s.Provision)
+	u, err := s.DB.Admin().CreateUser(ctx, email, set, s.Provision)
 	if err != nil {
 		return store.User{}, err
 	}
@@ -61,7 +63,7 @@ func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
 			return store.User{}, err
 		}
 	}
-	slog.Info("users: user created", "user", u.ID, "login", u.Login)
+	slog.Info("users: user created", "user", u.ID)
 	return u, nil
 }
 
@@ -75,8 +77,8 @@ func (s *Service) SignUp(ctx context.Context, n NewUser) (store.User, error) {
 	return s.Create(ctx, n)
 }
 
-func (s *Service) DefaultSettings(displayName string) store.Settings {
-	return store.Settings{DisplayName: displayName, Timezone: s.defaultTimezone(), Locale: "en-US"}
+func (s *Service) DefaultSettings(firstName, lastName string) store.Settings {
+	return store.Settings{FirstName: firstName, LastName: lastName, Timezone: s.defaultTimezone(), Locale: "en-US"}
 }
 
 func (s *Service) Provision(id string) error {
@@ -91,7 +93,8 @@ func MemoryDir(userID string) string {
 }
 
 func (s *Service) Update(ctx context.Context, userID string, version int64, set store.Settings) (store.User, error) {
-	set.DisplayName = strings.TrimSpace(set.DisplayName)
+	set.FirstName = strings.TrimSpace(set.FirstName)
+	set.LastName = strings.TrimSpace(set.LastName)
 	set.Timezone = strings.TrimSpace(set.Timezone)
 	set.Locale = strings.TrimSpace(set.Locale)
 	if err := validate(set); err != nil {
@@ -144,6 +147,18 @@ func (s *Service) Unlink(ctx context.Context, userID string, integrationID int64
 	return nil
 }
 
+func (s *Service) SetEmail(ctx context.Context, userID, email string) error {
+	email = store.NormalizeEmail(email)
+	if err := validEmail(email); err != nil {
+		return err
+	}
+	if err := s.DB.For(userID).SetEmail(ctx, email); err != nil {
+		return err
+	}
+	slog.Info("users: email changed", "user", userID)
+	return nil
+}
+
 func (s *Service) SetPassword(ctx context.Context, userID, password string) error {
 	hash, err := HashPassword(password)
 	if err != nil {
@@ -152,16 +167,16 @@ func (s *Service) SetPassword(ctx context.Context, userID, password string) erro
 	return s.DB.For(userID).SetPasswordHash(ctx, hash)
 }
 
-// A disabled user, an unknown login and a wrong password fail the same way.
-func (s *Service) Authenticate(ctx context.Context, login, password string) (store.User, error) {
-	u, hash, err := s.DB.Admin().Credentials(ctx, login)
+// A disabled user, an unknown email and a wrong password fail the same way.
+func (s *Service) Authenticate(ctx context.Context, email, password string) (store.User, error) {
+	u, hash, err := s.DB.Admin().Credentials(ctx, email)
 	if err != nil || !CheckPassword(hash, password) || u.Status != store.StatusActive {
 		return store.User{}, errBadLogin
 	}
 	return u, nil
 }
 
-var errBadLogin = errors.New("wrong login or password")
+var errBadLogin = errors.New("wrong email or password")
 
 func (s *Service) Adopt(userID, legacy string) {
 	if s.Memory == nil || !s.Memory.DirExists(legacy) {
@@ -190,8 +205,11 @@ func (s *Service) defaultTimezone() string {
 }
 
 func validate(set store.Settings) error {
-	if set.DisplayName == "" || len(set.DisplayName) > 64 {
-		return fmt.Errorf("display name must be 1-64 characters")
+	if set.FirstName == "" || len(set.FirstName) > 64 {
+		return fmt.Errorf("first name must be 1-64 characters")
+	}
+	if len(set.LastName) > 64 {
+		return fmt.Errorf("last name must be at most 64 characters")
 	}
 	if _, err := time.LoadLocation(set.Timezone); err != nil || set.Timezone == "" {
 		return fmt.Errorf("unknown time zone %q", set.Timezone)

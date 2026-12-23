@@ -32,21 +32,22 @@ func TestUserCommandManagesUsersFromTheBackend(t *testing.T) {
 		return out.String()
 	}
 
-	run("correct horse\n", "create", "jake", "-name", "Jake", "-password-stdin")
-	run("", "link", "jake", "discord", "123")
-	run("", "disable", "jake")
-	if out := run("", "list"); !strings.Contains(out, "jake") || !strings.Contains(out, "disabled") {
+	run("correct horse\n", "create", "jake@example.com", "-first", "Jake", "-last", "Runyan", "-password-stdin")
+	run("", "link", "jake@example.com", "discord", "123")
+	run("", "disable", "jake@example.com")
+	if out := run("", "list"); !strings.Contains(out, "jake@example.com") || !strings.Contains(out, "Jake Runyan") || !strings.Contains(out, "disabled") {
 		t.Fatalf("list:\n%s", out)
 	}
-	run("", "enable", "jake")
-	if _, err := svc.Authenticate(ctx, "jake", "correct horse"); err != nil {
-		t.Fatal("password not set")
+	run("", "enable", "jake@example.com")
+	run("", "email", "jake@example.com", "jake@new.example")
+	if _, err := svc.Authenticate(ctx, "jake@new.example", "correct horse"); err != nil {
+		t.Fatal("password or email not set")
 	}
 	if id, _ := db.Admin().Resolve(ctx, "discord", "123"); id == "" {
 		t.Fatal("account not linked")
 	}
-	run("", "delete", "jake")
-	if _, err := db.Admin().UserByLogin(ctx, "jake"); err == nil {
+	run("", "delete", "jake@new.example")
+	if _, err := db.Admin().UserByEmail(ctx, "jake@new.example"); err == nil {
 		t.Fatal("user not deleted")
 	}
 	if err := runUser(ctx, svc, []string{"frobnicate"}, nil, &bytes.Buffer{}); err == nil {

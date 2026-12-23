@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"github.com/runyanjake/tobee/internal/scope"
@@ -34,11 +35,13 @@ func importPerson(ctx context.Context, svc *users.Service, name string, accounts
 			return err
 		}
 	}
-	if !users.ValidLogin(name) {
-		return fmt.Errorf("name can't be a login; create this user by hand")
+	if !nameRe.MatchString(name) {
+		return fmt.Errorf("name can't be a folder name; create this user by hand")
 	}
 	oldDir := "users/" + name
-	u, err := admin.CreateUser(ctx, name, svc.DefaultSettings(name), func(id string) error {
+	// The name stands in for the sign-in email, so an imported user can't sign in
+	// to the web app until the backend sets one with `tobee user email`.
+	u, err := admin.CreateUser(ctx, name, svc.DefaultSettings(name, ""), func(id string) error {
 		if svc.Memory != nil && svc.Memory.DirExists(oldDir) {
 			return svc.Memory.Rename(oldDir, users.MemoryDir(id))
 		}
@@ -62,6 +65,8 @@ func importPerson(ctx context.Context, svc *users.Service, name string, accounts
 			slog.Warn("users: account session not carried over", "user", u.ID, "account", acct, "err", err)
 		}
 	}
-	slog.Info("users: identity imported", "user", u.ID, "login", name, "accounts", len(accounts))
+	slog.Info("users: identity imported", "user", u.ID, "name", name, "accounts", len(accounts))
 	return nil
 }
+
+var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)

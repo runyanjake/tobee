@@ -18,12 +18,13 @@ import (
 const userUsage = `usage: tobee user <command>
 
   list                                      list users
-  create <login> [-name N] [-password-stdin]
+  create <email> -first F [-last L] [-password-stdin]
                                             create a user and their memory folder
-  passwd <login>                            set a password, read from stdin
-  link <login> <connector> <account>        link a Discord ID or email address
-  disable <login> / enable <login>          stop or resume answering a user
-  delete <login>                            delete a user (their memory folder is kept)
+  email <email> <new-email>                 change the email a user signs in with
+  passwd <email>                            set a password, read from stdin
+  link <email> <connector> <account>        link a Discord ID or email address
+  disable <email> / enable <email>          stop or resume answering a user
+  delete <email>                            delete a user (their memory folder is kept)
 
 Users normally sign up in the web app. This is the backend's way to change
 any user's data; the running instance picks up changes on the
@@ -63,21 +64,22 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 			return err
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tLOGIN\tNAME\tSTATUS\tTIMEZONE\tVERSION")
+		fmt.Fprintln(tw, "ID\tEMAIL\tNAME\tSTATUS\tTIMEZONE\tVERSION")
 		for _, u := range list {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Login, u.DisplayName, u.Status, u.Timezone, u.Version)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Email, u.Name(), u.Status, u.Timezone, u.Version)
 		}
 		return tw.Flush()
 
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ContinueOnError)
-		name := fs.String("name", "", "display name")
+		first := fs.String("first", "", "first name")
+		last := fs.String("last", "", "last name")
 		withPassword := fs.Bool("password-stdin", false, "read a password from stdin")
-		login, err := parseWithLogin(fs, rest)
+		email, err := parseWithEmail(fs, rest)
 		if err != nil {
 			return err
 		}
-		n := users.NewUser{Login: login, DisplayName: *name}
+		n := users.NewUser{Email: email, FirstName: *first, LastName: *last}
 		if *withPassword {
 			if n.Password, err = readLine(stdin); err != nil {
 				return err
@@ -87,11 +89,22 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "created %s (%s)\n", u.ID, u.Login)
+		fmt.Fprintf(stdout, "created %s (%s)\n", u.ID, u.Email)
+		return nil
+
+	case "email":
+		u, err := byEmail(ctx, svc, rest, 2)
+		if err != nil {
+			return err
+		}
+		if err := svc.SetEmail(ctx, u.ID, rest[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s now signs in as %s\n", u.ID, store.NormalizeEmail(rest[1]))
 		return nil
 
 	case "passwd":
-		u, err := byLogin(ctx, svc, rest, 1)
+		u, err := byEmail(ctx, svc, rest, 1)
 		if err != nil {
 			return err
 		}
@@ -102,11 +115,11 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err := svc.SetPassword(ctx, u.ID, pw); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "password set for %s\n", u.Login)
+		fmt.Fprintf(stdout, "password set for %s\n", u.Email)
 		return nil
 
 	case "link":
-		u, err := byLogin(ctx, svc, rest, 3)
+		u, err := byEmail(ctx, svc, rest, 3)
 		if err != nil {
 			return err
 		}
@@ -114,11 +127,11 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "linked %s:%s to %s\n", in.Connector, in.AccountID, u.Login)
+		fmt.Fprintf(stdout, "linked %s:%s to %s\n", in.Connector, in.AccountID, u.Email)
 		return nil
 
 	case "disable", "enable":
-		u, err := byLogin(ctx, svc, rest, 1)
+		u, err := byEmail(ctx, svc, rest, 1)
 		if err != nil {
 			return err
 		}
@@ -129,45 +142,45 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err := svc.SetStatus(ctx, u.ID, status); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "%s is now %s\n", u.Login, status)
+		fmt.Fprintf(stdout, "%s is now %s\n", u.Email, status)
 		return nil
 
 	case "delete":
-		u, err := byLogin(ctx, svc, rest, 1)
+		u, err := byEmail(ctx, svc, rest, 1)
 		if err != nil {
 			return err
 		}
 		if err := svc.Delete(ctx, u.ID); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "deleted %s; memory kept in %s\n", u.Login, users.MemoryDir(u.ID))
+		fmt.Fprintf(stdout, "deleted %s; memory kept in %s\n", u.Email, users.MemoryDir(u.ID))
 		return nil
 	}
 	return fmt.Errorf("unknown command %q\n\n%s", cmd, userUsage)
 }
 
-func parseWithLogin(fs *flag.FlagSet, args []string) (string, error) {
-	var login string
+func parseWithEmail(fs *flag.FlagSet, args []string) (string, error) {
+	var email string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		login, args = args[0], args[1:]
+		email, args = args[0], args[1:]
 	}
 	if err := fs.Parse(args); err != nil {
 		return "", err
 	}
-	if login == "" && fs.NArg() > 0 {
-		login = fs.Arg(0)
+	if email == "" && fs.NArg() > 0 {
+		email = fs.Arg(0)
 	}
-	if login == "" {
-		return "", fmt.Errorf("a login is required\n\n%s", userUsage)
+	if email == "" {
+		return "", fmt.Errorf("an email is required\n\n%s", userUsage)
 	}
-	return login, nil
+	return email, nil
 }
 
-func byLogin(ctx context.Context, svc *users.Service, args []string, want int) (store.User, error) {
+func byEmail(ctx context.Context, svc *users.Service, args []string, want int) (store.User, error) {
 	if len(args) != want {
 		return store.User{}, fmt.Errorf("wrong number of arguments\n\n%s", userUsage)
 	}
-	u, err := svc.DB.Admin().UserByLogin(ctx, args[0])
+	u, err := svc.DB.Admin().UserByEmail(ctx, args[0])
 	if err != nil {
 		return store.User{}, fmt.Errorf("user %q: %w", args[0], err)
 	}

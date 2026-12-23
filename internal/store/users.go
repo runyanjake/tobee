@@ -18,14 +18,19 @@ const (
 )
 
 type Settings struct {
-	DisplayName string
-	Timezone    string
-	Locale      string
+	FirstName string
+	LastName  string
+	Timezone  string
+	Locale    string
+}
+
+func (s Settings) Name() string {
+	return strings.TrimSpace(s.FirstName + " " + s.LastName)
 }
 
 type User struct {
 	ID      string
-	Login   string
+	Email   string
 	Version int64
 	Settings
 	Status       string
@@ -42,7 +47,7 @@ type Integration struct {
 	CreatedAt time.Time
 }
 
-const userCols = `id, login, settings_version, display_name, status, timezone, locale, feature_flags, created_at, updated_at`
+const userCols = `id, login, settings_version, first_name, last_name, status, timezone, locale, feature_flags, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -50,7 +55,7 @@ func scanUser(r rowScanner) (User, error) {
 	var u User
 	var flags string
 	var created, updated int64
-	err := r.Scan(&u.ID, &u.Login, &u.Version, &u.DisplayName, &u.Status,
+	err := r.Scan(&u.ID, &u.Email, &u.Version, &u.FirstName, &u.LastName, &u.Status,
 		&u.Timezone, &u.Locale, &flags, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -72,14 +77,16 @@ func NormalizeAccount(connector, account string) (string, string) {
 // Cross-user access for the backend only. Never hand it to tools or web handlers.
 type Admin struct{ db *sql.DB }
 
-func (a *Admin) CreateUser(ctx context.Context, login string, s Settings, provision func(id string) error) (User, error) {
+func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+func (a *Admin) CreateUser(ctx context.Context, email string, s Settings, provision func(id string) error) (User, error) {
 	id := NewUserID()
 	t := now()
 	err := runTx(ctx, a.db, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO users
-			(id, login, display_name, status, timezone, locale, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, strings.ToLower(login), s.DisplayName, StatusActive, s.Timezone, s.Locale, t, t)
+			(id, login, first_name, last_name, display_name, status, timezone, locale, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, NormalizeEmail(email), s.FirstName, s.LastName, s.Name(), StatusActive, s.Timezone, s.Locale, t, t)
 		if err != nil {
 			return uniqueErr(err)
 		}
@@ -115,13 +122,13 @@ func (a *Admin) User(ctx context.Context, id string) (User, error) {
 	return scanUser(a.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }
 
-func (a *Admin) UserByLogin(ctx context.Context, login string) (User, error) {
-	return scanUser(a.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE login = ?`, strings.ToLower(strings.TrimSpace(login))))
+func (a *Admin) UserByEmail(ctx context.Context, email string) (User, error) {
+	return scanUser(a.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE login = ?`, NormalizeEmail(email)))
 }
 
-func (a *Admin) Credentials(ctx context.Context, login string) (User, string, error) {
+func (a *Admin) Credentials(ctx context.Context, email string) (User, string, error) {
 	var hash string
-	u, err := scanUser(a.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE login = ?`, strings.ToLower(login)))
+	u, err := a.UserByEmail(ctx, email)
 	if err != nil {
 		return User{}, "", err
 	}
@@ -228,10 +235,10 @@ func (s *Scoped) Version(ctx context.Context) (int64, error) {
 
 func (s *Scoped) UpdateSettings(ctx context.Context, expect int64, set Settings) (User, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET
-		display_name = ?, timezone = ?, locale = ?,
+		first_name = ?, last_name = ?, display_name = ?, timezone = ?, locale = ?,
 		settings_version = settings_version + 1, updated_at = ?
 		WHERE id = ? AND settings_version = ?`,
-		set.DisplayName, set.Timezone, set.Locale, now(), s.id, expect)
+		set.FirstName, set.LastName, set.Name(), set.Timezone, set.Locale, now(), s.id, expect)
 	if err != nil {
 		return User{}, fmt.Errorf("store: update settings: %w", err)
 	}
@@ -257,6 +264,14 @@ func (s *Scoped) SetStatus(ctx context.Context, status string) error {
 		_, err = s.db.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ?`, s.id)
 	}
 	return err
+}
+
+func (s *Scoped) SetEmail(ctx context.Context, email string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET login = ?, updated_at = ? WHERE id = ?`, NormalizeEmail(email), now(), s.id)
+	if err != nil {
+		return fmt.Errorf("store: set email: %w", uniqueErr(err))
+	}
+	return oneRow(res)
 }
 
 func (s *Scoped) SetPasswordHash(ctx context.Context, hash string) error {
