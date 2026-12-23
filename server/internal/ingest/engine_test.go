@@ -202,7 +202,7 @@ func TestEngineAdmitsThroughAuthz(t *testing.T) {
 			if s.len() != 0 || r.dropped != 1 || denials != 1 {
 				t.Fatalf("enqueued=%d dropped=%d denials=%d, want one drop\n%s", s.len(), r.dropped, denials, logs)
 			}
-			for _, field := range []string{"stage=admission", "reason=" + tc.reason, "source=" + tc.source, "connector=" + tc.ev.Origin.Connector, "actor="} {
+			for _, field := range []string{"stage=admission", "reason=" + tc.reason, "source=" + tc.source, "connector=" + tc.ev.Origin.Connector, "user=", "actor="} {
 				if !strings.Contains(logs.String(), field) {
 					t.Fatalf("log missing %q:\n%s", field, logs)
 				}

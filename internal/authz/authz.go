@@ -9,6 +9,8 @@ import (
 	"github.com/runyanjake/tobee/internal/users"
 )
 
+const discordConnector = "discord"
+
 type Reason string
 
 const (
@@ -32,8 +34,6 @@ type Checker struct {
 	Users Users
 }
 
-const discord = "discord"
-
 // Steps run in order and stop at the first failure; the order is part of the contract (PWS-115 C5).
 func (c *Checker) Admit(ctx context.Context, ev event.Event) Decision {
 	if !users.IsUserID(ev.Actor.Person) {
@@ -49,7 +49,7 @@ func (c *Checker) Admit(ctx context.Context, ev event.Event) Decision {
 	if _, registered := users.FeatureByKey(ev.Origin.Connector); registered && !users.Enabled(u, ev.Origin.Connector) {
 		return Decision{Reason: FeatureDisabled, User: u}
 	}
-	if ev.Origin.Connector == discord && len(ev.Rooms) > 0 && !sharesRoom(ev.Rooms, u.DiscordChannels) {
+	if ev.Origin.Connector == discordConnector && len(ev.Rooms) > 0 && !sharesRoom(ev.Rooms, u.DiscordChannels) {
 		return Decision{Reason: ChannelNotAllowed, User: u}
 	}
 	return Decision{Allow: true, User: u}
