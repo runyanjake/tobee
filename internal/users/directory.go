@@ -84,3 +84,11 @@ func Location(u store.User, fallback *time.Location) *time.Location {
 	}
 	return fallback
 }
+
+func (d *Directory) Location(ctx context.Context, person string) *time.Location {
+	u, ok := d.Current(ctx, person)
+	if !ok {
+		return time.Local
+	}
+	return Location(u, time.Local)
+}

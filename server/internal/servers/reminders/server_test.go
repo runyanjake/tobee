@@ -3,31 +3,59 @@ package reminders
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/runyanjake/tobee/internal/scope"
+	"github.com/runyanjake/tobee/internal/store"
+	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/mcphost"
 	"github.com/runyanjake/tobee/server/internal/scheduler"
 )
 
-func setup(t *testing.T) (*mcphost.Host, *scheduler.JobManager, context.Context) {
+func openDB(t *testing.T) *store.DB {
 	t.Helper()
-	store, err := scheduler.NewJobStore(t.TempDir())
+	db, err := store.Open(filepath.Join(t.TempDir(), "tobee.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs := scheduler.NewJobManager(store)
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func newUser(t *testing.T, db *store.DB, email, tz string) string {
+	t.Helper()
+	u, err := db.Admin().CreateUser(context.Background(), email, store.Settings{FirstName: "T", Timezone: tz, Locale: "en-US"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.ID
+}
+
+func userCtx(account, userID string) context.Context {
+	return scope.With(context.Background(), scope.UserScope{
+		Connector: "discord", User: account, Person: userID, UserName: "jake", Channel: "c1",
+	})
+}
+
+func connectWith(t *testing.T, jobs *scheduler.JobManager) *mcphost.Host {
+	t.Helper()
 	h := mcphost.New()
 	t.Cleanup(h.Close)
 	if err := h.ConnectInProcess(context.Background(), New("", jobs)); err != nil {
 		t.Fatal(err)
 	}
-	ctx := scope.With(context.Background(), scope.UserScope{
-		Connector: "discord", User: "u1", UserName: "jake", Channel: "c1",
-	})
-	return h, jobs, ctx
+	return h
+}
+
+func setup(t *testing.T) (*mcphost.Host, *store.DB, context.Context) {
+	t.Helper()
+	db := openDB(t)
+	u := newUser(t, db, "a@example.com", "UTC")
+	h := connectWith(t, scheduler.NewJobManager(db, nil))
+	return h, db, userCtx("u1", u)
 }
 
 func pinnedBlock(t *testing.T, h *mcphost.Host, ctx context.Context) string {
@@ -80,7 +108,7 @@ func TestPendingRemindersAreScopedToTheUser(t *testing.T) {
 	}
 
 	other := scope.With(context.Background(), scope.UserScope{
-		Connector: "discord", User: "u2", Channel: "c1",
+		Connector: "discord", User: "u2", Person: "discord:u2", Channel: "c1",
 	})
 	if got := pinnedBlock(t, h, other); got != "" {
 		t.Fatalf("another user saw the reminder:\n%s", got)
@@ -103,7 +131,7 @@ func TestCreateConfirmationNamesTheFireTime(t *testing.T) {
 
 func when(t *testing.T, ts time.Time) string {
 	t.Helper()
-	return scheduler.FormatWhen(ts)
+	return scheduler.FormatWhen(ts, nil)
 }
 
 func soon(offset time.Duration) time.Time {
@@ -237,5 +265,78 @@ func TestNormalizePromptAndDuplicateFloor(t *testing.T) {
 	pending := []scheduler.Job{{ID: "j-1", Prompt: "call mom"}}
 	if _, ok := duplicatePending(pending, "call dad"); ok {
 		t.Fatal("short unrelated prompts were treated as duplicates")
+	}
+}
+
+func TestRemindersAreKeyedByUserNotAccount(t *testing.T) {
+	h, db, ctx := setup(t)
+	res, err := h.Call(ctx, "reminders_create", json.RawMessage(`{"prompt":"water the plants on the balcony","at":"in 1h"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("create = %+v, %v", res, err)
+	}
+	id := createdID(t, res.Text)
+
+	sc, _ := scope.From(ctx)
+	sameUserByEmail := scope.With(context.Background(), scope.UserScope{
+		Connector: "email", User: "jake@example.com", Person: sc.Person, Channel: "jake@example.com",
+	})
+	if list, _ := h.Call(sameUserByEmail, "reminders_list", json.RawMessage(`{}`)); !strings.Contains(list.Text, id) {
+		t.Fatalf("the same user on email doesn't see the reminder:\n%s", list.Text)
+	}
+
+	b := newUser(t, db, "b@example.com", "UTC")
+	other := userCtx("u2", b)
+	if list, _ := h.Call(other, "reminders_list", json.RawMessage(`{}`)); strings.Contains(list.Text, id) {
+		t.Fatalf("another user listed the reminder:\n%s", list.Text)
+	}
+	if res, err := h.Call(other, "reminders_update", json.RawMessage(`{"id":"`+id+`","prompt":"hijacked"}`)); err == nil && !res.IsError {
+		t.Fatalf("another user updated the reminder: %q", res.Text)
+	}
+	if _, err := h.Call(other, "reminders_cancel", json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := h.Call(ctx, "reminders_list", json.RawMessage(`{}`)); !strings.Contains(list.Text, id) || strings.Contains(list.Text, "hijacked") {
+		t.Fatalf("another user's cancel or update touched the reminder:\n%s", list.Text)
+	}
+}
+
+func TestUnlinkedAccountsCannotSetReminders(t *testing.T) {
+	h, _, _ := setup(t)
+	unlinked := scope.With(context.Background(), scope.UserScope{
+		Connector: "discord", User: "u9", Person: "discord:u9", Channel: "c1",
+	})
+	if res, err := h.Call(unlinked, "reminders_create", json.RawMessage(`{"prompt":"x","at":"in 1h"}`)); err == nil && !res.IsError {
+		t.Fatalf("an unlinked account set a reminder: %q", res.Text)
+	}
+}
+
+func TestTimesAreReadAndShownInTheUsersZone(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Skipf("zoneinfo unavailable: %v", err)
+	}
+	db := openDB(t)
+	u := newUser(t, db, "a@example.com", "Asia/Tokyo")
+	dir := users.NewDirectory(db)
+	h := connectWith(t, scheduler.NewJobManager(db, dir.Location))
+	ctx := userCtx("u1", u)
+
+	day := time.Now().In(tokyo).AddDate(0, 0, 3)
+	want := time.Date(day.Year(), day.Month(), day.Day(), 9, 30, 0, 0, tokyo)
+	res, err := h.Call(ctx, "reminders_create", json.RawMessage(
+		`{"prompt":"call the bank in the morning","at":"`+want.Format("2006-01-02T15:04")+`"}`))
+	if err != nil || res.IsError {
+		t.Fatalf("create = %+v, %v", res, err)
+	}
+	for _, s := range []string{want.Format(time.RFC3339), "9:30am JST"} {
+		if !strings.Contains(res.Text, s) {
+			t.Fatalf("confirmation %q should contain %q", res.Text, s)
+		}
+	}
+	if list, _ := h.Call(ctx, "reminders_list", json.RawMessage(`{}`)); !strings.Contains(list.Text, "9:30am JST") {
+		t.Fatalf("list not in the user's zone:\n%s", list.Text)
+	}
+	if block := pinnedBlock(t, h, ctx); !strings.Contains(block, "9:30am JST") {
+		t.Fatalf("pinned block not in the user's zone:\n%s", block)
 	}
 }

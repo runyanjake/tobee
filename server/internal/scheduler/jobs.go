@@ -13,14 +13,20 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/runyanjake/tobee/internal/event"
+	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/server/internal/ingest"
 )
 
 const firedJobRingSize = 32
 
+type Job = store.Job
+
+type Zone func(ctx context.Context, userID string) *time.Location
+
 type JobManager struct {
-	store *JobStore
-	cron  *cron.Cron
+	db   *store.DB
+	zone Zone
+	cron *cron.Cron
 
 	mu      sync.Mutex
 	emit    ingest.Emit
@@ -34,6 +40,7 @@ type JobManager struct {
 
 type firedJobEvent struct {
 	ID      string
+	UserID  string
 	Name    string
 	At      time.Time
 	OneShot bool
@@ -58,9 +65,11 @@ var cronParser = cron.NewParser(
 	cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
 )
 
-func NewJobManager(store *JobStore) *JobManager {
+// A nil zone shows every time in the instance zone.
+func NewJobManager(db *store.DB, zone Zone) *JobManager {
 	return &JobManager{
-		store:   store,
+		db:      db,
+		zone:    zone,
 		cron:    cron.New(cron.WithParser(cronParser)),
 		entries: make(map[string]canceler),
 		jobs:    make(map[string]Job),
@@ -69,6 +78,15 @@ func NewJobManager(store *JobStore) *JobManager {
 }
 
 func (m *JobManager) Name() string { return "schedule" }
+
+func (m *JobManager) Zone(ctx context.Context, userID string) *time.Location {
+	if m.zone != nil {
+		if loc := m.zone(ctx, userID); loc != nil {
+			return loc
+		}
+	}
+	return time.Local
+}
 
 func (m *JobManager) Load() error {
 	m.mu.Lock()
@@ -79,7 +97,8 @@ func (m *JobManager) Load() error {
 	m.loaded = true
 	m.mu.Unlock()
 
-	jobs, err := m.store.LoadAll()
+	ctx := context.Background()
+	jobs, err := m.db.Admin().Jobs(ctx)
 	if err != nil {
 		return fmt.Errorf("jobs: load: %w", err)
 	}
@@ -87,7 +106,7 @@ func (m *JobManager) Load() error {
 	loaded, dropped := 0, 0
 	for _, j := range jobs {
 		if !j.IsRecurring() && !j.At.IsZero() && j.At.Before(now) {
-			_ = m.store.Delete(j.ID)
+			_ = m.db.For(j.UserID).DeleteJob(ctx, j.ID)
 			dropped++
 			continue
 		}
@@ -122,7 +141,10 @@ func (m *JobManager) Run(ctx context.Context, emit ingest.Emit) error {
 	return nil
 }
 
-func (m *JobManager) Create(j Job) (Job, error) {
+func (m *JobManager) Create(ctx context.Context, j Job) (Job, error) {
+	if j.UserID == "" {
+		return Job{}, fmt.Errorf("jobs: a reminder needs a user")
+	}
 	if err := validate(&j); err != nil {
 		return Job{}, err
 	}
@@ -132,14 +154,16 @@ func (m *JobManager) Create(j Job) (Job, error) {
 	if j.CreatedAt.IsZero() {
 		j.CreatedAt = time.Now()
 	}
-	if err := m.store.Save(j); err != nil {
-		return Job{}, err
+	j.Timezone = m.Zone(ctx, j.UserID).String()
+	h := m.db.For(j.UserID)
+	if err := h.SaveJob(ctx, j); err != nil {
+		return Job{}, fmt.Errorf("jobs: save: %w", err)
 	}
 	if err := m.schedule(j); err != nil {
-		_ = m.store.Delete(j.ID)
+		_ = h.DeleteJob(ctx, j.ID)
 		return Job{}, err
 	}
-	slog.Info("jobs: created", "id", j.ID, "name", j.Name,
+	slog.Info("jobs: created", "id", j.ID, "user", j.UserID, "name", j.Name,
 		"cron", j.Cron, "at", j.At, "connector", j.Connector, "channel", j.Channel)
 	return j, nil
 }
@@ -151,10 +175,18 @@ type JobPatch struct {
 	Name   *string
 }
 
-func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
+func (m *JobManager) owned(userID, id string) (Job, bool) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	j, ok := m.jobs[id]
-	m.mu.Unlock()
+	if !ok || userID == "" || j.UserID != userID {
+		return Job{}, false
+	}
+	return j, true
+}
+
+func (m *JobManager) Update(ctx context.Context, userID, id string, p JobPatch) (Job, error) {
+	j, ok := m.owned(userID, id)
 	if !ok {
 		return Job{}, fmt.Errorf("jobs: no reminder with id %q", id)
 	}
@@ -174,63 +206,57 @@ func (m *JobManager) Update(id string, p JobPatch) (Job, error) {
 	}
 	if p.Cron != nil {
 		next.Cron, next.At = strings.TrimSpace(*p.Cron), time.Time{}
+		next.Timezone = m.Zone(ctx, userID).String()
 	}
 	if err := validate(&next); err != nil {
 		return Job{}, err
 	}
-	if err := m.store.Save(next); err != nil {
-		return Job{}, err
+	if err := m.db.For(userID).SaveJob(ctx, next); err != nil {
+		return Job{}, fmt.Errorf("jobs: save: %w", err)
 	}
 
 	if err := m.schedule(next); err != nil {
 		return Job{}, err
 	}
-	slog.Info("jobs: updated", "id", next.ID, "name", next.Name,
+	slog.Info("jobs: updated", "id", next.ID, "user", userID, "name", next.Name,
 		"cron", next.Cron, "at", next.At)
 	return next, nil
 }
 
 // An unknown id is not an error: it may have raced a one-shot's self-cleanup.
-func (m *JobManager) Cancel(id string) error {
+// Another user's id is treated the same, so a cancel can't reveal it exists.
+func (m *JobManager) Cancel(ctx context.Context, userID, id string) error {
+	if _, ok := m.owned(userID, id); !ok {
+		return nil
+	}
 	m.mu.Lock()
-	e, ok := m.entries[id]
-	if ok {
+	if e, ok := m.entries[id]; ok {
 		e.cancel()
 		delete(m.entries, id)
-		delete(m.jobs, id)
 	}
+	delete(m.jobs, id)
 	m.mu.Unlock()
-	if err := m.store.Delete(id); err != nil {
+	if err := m.db.For(userID).DeleteJob(ctx, id); err != nil {
 		return err
 	}
-	if ok {
-		slog.Info("jobs: cancelled", "id", id)
-	}
+	slog.Info("jobs: cancelled", "id", id, "user", userID)
 	return nil
 }
 
-func (m *JobManager) List() []Job {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]Job, 0, len(m.jobs))
-	for _, j := range m.jobs {
-		out = append(out, j)
-	}
-	return out
-}
-
-func (m *JobManager) ForUser(user string) []Job {
-	if user == "" {
+func (m *JobManager) ForUser(userID string) []Job {
+	if userID == "" {
 		return nil
 	}
+	m.mu.Lock()
 	var out []Job
-	for _, j := range m.List() {
-		if j.User == user {
+	for _, j := range m.jobs {
+		if j.UserID == userID {
 			out = append(out, j)
 		}
 	}
+	m.mu.Unlock()
 	sort.Slice(out, func(i, k int) bool {
-		a, b := m.nextFire(out[i]), m.nextFire(out[k])
+		a, b := m.NextFire(out[i]), m.NextFire(out[k])
 		if a.IsZero() != b.IsZero() {
 			return b.IsZero()
 		}
@@ -252,7 +278,7 @@ func (m *JobManager) schedule(j Job) error {
 	}
 
 	if j.IsRecurring() {
-		id, err := m.cron.AddFunc(j.Cron, func() { m.fire(j.ID) })
+		id, err := m.cron.AddFunc(cronSpec(j), func() { m.fire(j.ID) })
 		if err != nil {
 			return fmt.Errorf("jobs: bad cron %q: %w", j.Cron, err)
 		}
@@ -287,7 +313,7 @@ func (m *JobManager) fire(id string) {
 		ID:       j.ID + "@" + strconv.FormatInt(now.Unix(), 10),
 		Source:   m.Name(),
 		Kind:     event.KindTimer,
-		Actor:    event.Actor{ID: j.User, Name: j.UserName},
+		Actor:    event.Actor{ID: j.Account, Name: j.AccountName, Person: j.UserID},
 		Origin:   event.Address{Connector: j.Connector, Channel: j.Channel, Thread: j.Thread},
 		Content:  formatPrompt(j),
 		Received: now,
@@ -296,7 +322,7 @@ func (m *JobManager) fire(id string) {
 
 	m.mu.Lock()
 	m.recent[m.head] = firedJobEvent{
-		ID: j.ID, Name: j.Name, At: now, OneShot: !j.IsRecurring(),
+		ID: j.ID, UserID: j.UserID, Name: j.Name, At: now, OneShot: !j.IsRecurring(),
 	}
 	m.head = (m.head + 1) % len(m.recent)
 	if m.head == 0 {
@@ -312,10 +338,18 @@ func (m *JobManager) fire(id string) {
 	m.mu.Unlock()
 
 	if !j.IsRecurring() {
-		if err := m.store.Delete(j.ID); err != nil {
+		if err := m.db.For(j.UserID).DeleteJob(context.Background(), j.ID); err != nil {
 			slog.Warn("jobs: post-fire cleanup failed", "id", j.ID, "err", err)
 		}
 	}
+}
+
+// Cron fields are read in the zone the reminder was set in, not the instance's.
+func cronSpec(j Job) string {
+	if j.Timezone == "" || strings.HasPrefix(j.Cron, "TZ=") || strings.HasPrefix(j.Cron, "CRON_TZ=") {
+		return j.Cron
+	}
+	return "CRON_TZ=" + j.Timezone + " " + j.Cron
 }
 
 func formatPrompt(j Job) string {
@@ -364,11 +398,7 @@ func (m *JobManager) snapshotRecent() []firedJobEvent {
 	return out
 }
 
-func (m *JobManager) snapshotJobs() []Job {
-	return m.List()
-}
-
-func (m *JobManager) nextFire(j Job) time.Time {
+func (m *JobManager) NextFire(j Job) time.Time {
 	if !j.IsRecurring() {
 		return j.At
 	}

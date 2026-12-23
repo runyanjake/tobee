@@ -165,7 +165,7 @@ The next free ID is **D-065**.
 **Cost:** dated file names are now the model's choice.
 
 ### D-031 One wall clock
-*In force; `<context>` replaced by D-055.* `TZ` pins `time.Local` at boot and is the zone for logs, reminder times and new users. A user's `<context>` is stamped in their own zone (D-055).
+*In force; user-facing times replaced by D-055.* `TZ` pins `time.Local` at boot and is the zone for logs and new users. Everything a person reads — `<context>`, reminder times — is in their own zone (D-055).
 **Why:** a UTC-only container set reminders at the wrong time and showed times nobody could check.
 **Cost:** one zone per instance.
 
@@ -215,7 +215,7 @@ The next free ID is **D-065**.
 **Cost:** a tag is only as good as the message wording.
 
 ### D-041 A fired reminder is a full turn
-*In force; keying by connector account is to be replaced by D-051.* Pending reminders are pinned as `<reminders>`. A fire runs the full loop, which searches memory for whatever background the note leaves out. Each kind of stall has its own log event.
+*In force.* Pending reminders, keyed by user ID (D-051), are pinned as `<reminders>`. A fire runs the full loop, which searches memory for whatever background the note leaves out. Each kind of stall has its own log event.
 **Why:** the job store owns *when* and memory owns *what*, and every feature gets context the same way.
 **Cost:** a fire costs a full turn.
 
@@ -269,12 +269,12 @@ The next free ID is **D-065**.
 Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#multi-user-platform-accepted-not-built).
 
 ### D-051 The user ID is the root key
-*Partly built (PWS-109): ingest resolves accounts through `user_integrations`, and a linked user's sessions and memory key on the user ID. Not yet: refusing unknown accounts (D-053) and reminders keyed by user.* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
+*Partly built (PWS-109, PWS-112): ingest resolves accounts through `user_integrations`, and a linked user's sessions, memory and reminders key on the user ID; an unlinked account can't set reminders. Not yet: refusing unknown accounts (D-053).* `u-<uuid>` is the only identity. Connector accounts are properties of a user, resolved once at ingest. Everything a person owns is keyed by it, and an unknown account is not a user.
 **Why:** each subsystem had chosen its own key, and every mismatch was a cross-user or lost-data bug.
 **Cost:** someone has to create a user before tobee will answer them.
 
 ### D-052 SQLite, through a per-user handle
-*Partly built (PWS-109): `users`, `user_integrations` and `web_sessions` are in `internal/store`. Jobs, sessions and tasks are still files.* Users, integrations, jobs, sessions and tasks live in `data/tobee.db` (`modernc.org/sqlite`); memory stays as files. Per-user tables are reachable only through `store.For(userID)`, which adds the filter itself. Cross-user access is an operator-only handle that tools never receive.
+*Partly built (PWS-109, PWS-112): `users`, `user_integrations`, `web_sessions` and `jobs` are in `internal/store`. Sessions and tasks are still files.* Users, integrations, jobs, sessions and tasks live in `data/tobee.db` (`modernc.org/sqlite`); memory stays as files. Per-user tables are reachable only through `store.For(userID)`, which adds the filter itself. Cross-user access is an operator-only handle that tools never receive.
 **Why:** scoping should be impossible to forget, and provisioning and migration need transactions.
 **Cost:** a new dependency, and backups need the database file too.
 
@@ -289,7 +289,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** shared state needs locks, and one GPU still serializes model calls.
 
 ### D-055 Time zone is a user setting
-*Built for `<context>` (PWS-109); reminder times still use `TZ`.* `users.timezone` is used for everything a person reads. The instance `TZ` is the default and the zone for logs.
+*Built (PWS-109, PWS-112).* `<context>`, reminder confirmations, `reminders_list`, `<reminders>` and the `schedules` report use the user's zone; an `at` without an offset is read in it, and a cron runs in the zone the user had when it was set or last rescheduled (`jobs.timezone`). `users.timezone` is used for everything a person reads. The instance `TZ` is the default and the zone for logs.
 **Why:** one instance zone was wrong for everyone outside it.
 **Cost:** log times and reply times can differ.
 
@@ -309,7 +309,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** users must configure destinations before tobee can post for them.
 
 ### D-059 A migration that can't half-run
-*Accepted, not built.* Migrations are numbered and transactional. `--dry-run` lists records it can't attribute to a user, the real run fails on them unless they are explicitly skipped, and legacy files are moved, not deleted. The cross-user reminder and resume bugs are fixed on the file-backed code first.
+*Built for jobs (PWS-112): `tobee migrate`; sessions and tasks not yet.* Migrations are numbered and transactional. `--dry-run` lists records it can't attribute to a user, the real run fails on them unless they are explicitly skipped, and legacy files are moved, not deleted. The cross-user reminder and resume bugs are fixed on the file-backed code first.
 **Why:** rekeying every store at once can strand a reminder or merge two users' memory.
 **Cost:** a slower boot on the migrating release, and the operator has to read the dry run.
 

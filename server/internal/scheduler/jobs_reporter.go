@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runyanjake/tobee/internal/scope"
+	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/abilities"
 )
 
@@ -16,10 +18,17 @@ type jobsReporter struct{ m *JobManager }
 
 func (r jobsReporter) Name() string { return "schedules" }
 
-func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string) {
+func (r jobsReporter) Render(ctx context.Context, since time.Time) (string, string) {
+	sc, _ := scope.From(ctx)
+	userID := sc.Person
+	if !users.IsUserID(userID) {
+		userID = ""
+	}
+	loc := r.m.Zone(ctx, userID)
+
 	var done []firedJobEvent
 	for _, ev := range r.m.snapshotRecent() {
-		if ev.At.IsZero() {
+		if ev.At.IsZero() || userID == "" || ev.UserID != userID {
 			continue
 		}
 		if !since.IsZero() && ev.At.Before(since) {
@@ -27,7 +36,7 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 		}
 		done = append(done, ev)
 	}
-	jobs := r.m.snapshotJobs()
+	jobs := r.m.ForUser(userID)
 	sort.Slice(jobs, func(i, k int) bool { return jobs[i].CreatedAt.Before(jobs[k].CreatedAt) })
 
 	var full strings.Builder
@@ -45,7 +54,7 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 			if ev.OneShot {
 				suffix = " (one-shot)"
 			}
-			fmt.Fprintf(&full, "  - %s at %s%s\n", name, FormatWhen(ev.At), suffix)
+			fmt.Fprintf(&full, "  - %s at %s%s\n", name, FormatWhen(ev.At, loc), suffix)
 		}
 	}
 	if len(jobs) == 0 {
@@ -62,11 +71,11 @@ func (r jobsReporter) Render(_ context.Context, since time.Time) (string, string
 			}
 			schedule := j.Cron
 			if schedule == "" && !j.At.IsZero() {
-				schedule = fmt.Sprintf("once at %s", FormatWhen(j.At))
+				schedule = fmt.Sprintf("once at %s", FormatWhen(j.At, loc))
 			}
 			line := fmt.Sprintf("  - %s (%s) — %s", label, j.ID, schedule)
-			if next := r.m.nextFire(j); !next.IsZero() {
-				line += fmt.Sprintf(", next %s", FormatWhen(next))
+			if next := r.m.NextFire(j); !next.IsZero() {
+				line += fmt.Sprintf(", next %s", FormatWhen(next, loc))
 			}
 			full.WriteString(line + "\n")
 		}
