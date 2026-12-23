@@ -3,8 +3,8 @@
 ## Core Capabilities
 
 - **Take input from many sources.** Discord messages, email to an agent-owned inbox, its own scheduled jobs, and change notifications from trusted MCP servers all arrive as events in one durable task queue (D-016). Sources can be added or removed without touching the agent.
-- **Chat through Discord.** Answers every DM, and in a guild when mentioned (user or a role it holds), replied to, named as a whole word ("tobee, …"), or in a thread it is already in (D-032). `DISCORD_CHANNEL_ID` narrows which guild channel it listens to (its threads included); `DISCORD_ALLOWED_USERS` narrows who it answers.
-- **Handle email.** Polls an IMAP inbox for mail from allowlisted senders and replies in-thread over SMTP.
+- **Chat through Discord.** Answers every DM, and in a guild when mentioned (user or a role it holds), replied to, named as a whole word ("tobee, …"), or in a thread it is already in (D-032). `DISCORD_CHANNEL_ID` narrows which guild channel it listens to (its threads included). It answers only accounts linked to an active user (D-053).
+- **Handle email.** Polls an IMAP inbox for mail from addresses linked to an active user and replies in-thread over SMTP.
 - **Act with tools in one loop.** Calls one tool at a time until it can reply. Greetings and small talk are one call. Multi-step work gets a live checklist where the channel supports edits (D-025).
 - **Use any MCP server.** Built-in tools are MCP servers; external servers connect over stdio or HTTP with env config only. The model sees one catalog (D-015). External servers are untrusted by default (D-020).
 - **Ask when unsure.** `user_ask` sends a clarifying question and pauses the task until the user answers (D-018).
@@ -31,7 +31,7 @@
 ## Target Audience
 
 - **Operator:** the repo owner, who self-hosts one instance and edits prompts, env, and `data/` directly.
-- **End users:** Discord users who address the bot, and allowlisted email senders. The memory layout supports many users per instance (D-007). Scale is personal: one serial worker, no multi-tenant isolation beyond per-user memory trees.
+- **End users:** Users with a linked Discord account who address the bot, or a linked email address. The memory layout supports many users per instance (D-007). Scale is personal: one serial worker, no multi-tenant isolation beyond per-user memory trees.
 - **Direction (2026-12-20, PWS-108):** a multi-user live service. Users are created and configured (integrations, settings, feature flags) through a future web app, and every action passes a permission layer (D-051–D-059, accepted, not built).
 
 ## Operational Environment

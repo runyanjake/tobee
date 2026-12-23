@@ -20,6 +20,7 @@ import (
 	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/abilities"
 	"github.com/runyanjake/tobee/server/internal/agent"
+	"github.com/runyanjake/tobee/server/internal/authz"
 	"github.com/runyanjake/tobee/server/internal/connectors/discord"
 	"github.com/runyanjake/tobee/server/internal/connectors/email"
 	"github.com/runyanjake/tobee/server/internal/delivery"
@@ -81,17 +82,20 @@ func main() {
 		fatal("tasks: open failed", err)
 	}
 	abilityReg.Register(queue.Reporter())
-	engine := ingest.New(queue)
-	abilityReg.Register(engine.Reporter())
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	db, err := store.Open(dbPath(dataDir))
 	if err != nil {
 		fatal("store: open failed", err)
 	}
 	defer db.Close()
+	directory := users.NewDirectory(db)
+	admission := authz.NewAdmission(directory)
+	engine := ingest.New(queue, admission.Admit)
+	abilityReg.Register(engine.Reporter())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	userSvc := &users.Service{DB: db, Memory: memFS, DefaultTimezone: envOr("TZ", "UTC")}
 	people, err := identity.Load(os.Environ())
 	if err != nil {
@@ -102,8 +106,11 @@ func main() {
 	if err := userimport.Import(ctx, userSvc, people, dataDir+"/sessions"); err != nil {
 		slog.Error("users: identity import incomplete", "err", err)
 	}
-	directory := users.NewDirectory(db)
-	engine.SetIdentities(directory.Person)
+	if unlinked, err := userSvc.Unlinked(ctx); err != nil {
+		slog.Warn("users: unlinked check failed", "err", err)
+	} else if len(unlinked) > 0 {
+		slog.Warn("users: unlinked folders", "count", len(unlinked), "list_with", "tobee user unlinked")
+	}
 	memoryserver.MigrateReserved(memFS)
 
 	host := mcphost.New()
@@ -122,7 +129,6 @@ func main() {
 		}
 		out.Register(discord.Name, bot)
 		mustRegister(engine, bot)
-		engine.Allow(discord.Name, splitList(os.Getenv("DISCORD_ALLOWED_USERS")))
 		connect(bot.Server(instructions("discord")))
 		abilityReg.Register(bot.Reporter())
 	}
@@ -133,7 +139,9 @@ func main() {
 			Username: os.Getenv("EMAIL_USERNAME"),
 			Password: os.Getenv("EMAIL_PASSWORD"),
 			From:     os.Getenv("EMAIL_FROM"),
-			Allowed:  splitList(os.Getenv("EMAIL_ALLOWED")),
+			Known: func(ctx context.Context, address string) bool {
+				return admission.Known(ctx, email.Name, address)
+			},
 			Mailbox:  os.Getenv("EMAIL_MAILBOX"),
 			Interval: mustDuration("EMAIL_POLL_INTERVAL", time.Minute),
 		})
@@ -142,7 +150,6 @@ func main() {
 		}
 		out.Register(email.Name, mb)
 		mustRegister(engine, mb)
-		engine.Allow(email.Name, mb.Allowed())
 		connect(mb.Server(instructions("email")))
 		abilityReg.Register(mb.Reporter())
 	}
@@ -410,16 +417,6 @@ func mustDuration(key string, fallback time.Duration) time.Duration {
 		fatal(key+": invalid duration", err)
 	}
 	return v
-}
-
-func splitList(s string) []string {
-	var out []string
-	for _, v := range strings.Split(s, ",") {
-		if v = strings.TrimSpace(v); v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 func readServerPrompt(dir, name string) string {

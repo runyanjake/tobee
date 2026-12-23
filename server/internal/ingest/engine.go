@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +24,10 @@ type Sink interface {
 	Enqueue(event.Event) error
 }
 
+// Admission decides whether an event with an actor becomes a task, and returns
+// the user it belongs to. It logs its own denials.
+type Admission func(ctx context.Context, ev event.Event) (person string, ok bool)
+
 const (
 	minBackoff = time.Second
 	maxBackoff = time.Minute
@@ -35,13 +38,12 @@ const (
 const dedupSize = 1024
 
 type Engine struct {
-	sink   Sink
-	people func(connector, account string) string
+	sink  Sink
+	admit Admission
 
 	mu      sync.Mutex
 	ctx     context.Context
 	sources map[string]*running
-	allow   map[string]map[string]bool
 	seen    map[string]bool
 	order   []string
 }
@@ -60,33 +62,13 @@ type running struct {
 	lastAt   time.Time
 }
 
-func (e *Engine) SetIdentities(d func(connector, account string) string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.people = d
-}
-
-func New(sink Sink) *Engine {
+func New(sink Sink, admit Admission) *Engine {
 	return &Engine{
 		sink:    sink,
+		admit:   admit,
 		sources: make(map[string]*running),
-		allow:   make(map[string]map[string]bool),
 		seen:    make(map[string]bool),
 	}
-}
-
-func (e *Engine) Allow(source string, actorIDs []string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if len(actorIDs) == 0 {
-		delete(e.allow, source)
-		return
-	}
-	set := make(map[string]bool, len(actorIDs))
-	for _, id := range actorIDs {
-		set[strings.ToLower(strings.TrimSpace(id))] = true
-	}
-	e.allow[source] = set
 }
 
 func (e *Engine) Register(src Source) error {
@@ -154,7 +136,7 @@ func (e *Engine) launch(r *running) {
 func (e *Engine) supervise(ctx context.Context, r *running) {
 	defer close(r.done)
 	name := r.src.Name()
-	emit := func(ev event.Event) { e.admit(r, ev) }
+	emit := func(ev event.Event) { e.accept(ctx, r, ev) }
 	backoff := minBackoff
 	for {
 		r.setUp(true, "")
@@ -181,7 +163,9 @@ func (e *Engine) supervise(ctx context.Context, r *running) {
 	}
 }
 
-func (e *Engine) admit(r *running, ev event.Event) {
+// Dedup runs before admission, so a redelivered event never counts against a
+// user's rate limit twice.
+func (e *Engine) accept(ctx context.Context, r *running, ev event.Event) {
 	name := r.src.Name()
 	if ev.Source == "" {
 		ev.Source = name
@@ -192,13 +176,6 @@ func (e *Engine) admit(r *running, ev event.Event) {
 	if ev.Received.IsZero() {
 		ev.Received = time.Now()
 	}
-	if ev.Actor.ID != "" && ev.Actor.Person == "" {
-		if e.people != nil {
-			ev.Actor.Person = e.people(ev.Origin.Connector, ev.Actor.ID)
-		} else {
-			ev.Actor.Person = strings.ToLower(ev.Origin.Connector) + ":" + strings.ToLower(strings.TrimSpace(ev.Actor.ID))
-		}
-	}
 
 	e.mu.Lock()
 	key := ev.Source + "\x00" + ev.ID
@@ -206,21 +183,19 @@ func (e *Engine) admit(r *running, ev event.Event) {
 	if !duplicate {
 		e.remember(key)
 	}
-	allowed := true
-	if set, ok := e.allow[ev.Source]; ok && ev.Actor.ID != "" {
-		allowed = set[strings.ToLower(ev.Actor.ID)]
-	}
 	e.mu.Unlock()
 
 	if duplicate {
 		slog.Debug("ingest: duplicate event dropped", "source", ev.Source, "id", ev.ID)
 		return
 	}
-	if !allowed {
-		r.count(false)
-		slog.Warn("ingest: sender not admitted; dropping",
-			"source", ev.Source, "actor", ev.Actor.ID, "actor_name", ev.Actor.Name)
-		return
+	if ev.Actor.ID != "" {
+		person, ok := e.admit(ctx, ev)
+		if !ok {
+			r.count(false)
+			return
+		}
+		ev.Actor.Person = person
 	}
 	if err := e.sink.Enqueue(ev); err != nil {
 		r.count(false)

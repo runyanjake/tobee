@@ -6,7 +6,7 @@
 | **Actor** | Who caused an event: `event.Actor{ID, Name, Person}`. Empty for notifications. The ID is per connector (Discord user ID, email address); `Person` is filled in by the ingest engine from the identity directory (D-027). |
 | **Addressed message** | A Discord message tobee will process: a DM, a mention of its user, a reply to one of its messages, the whole word `tobee`, a ping of a role it holds, or any message in a thread it is in. The matching rule is logged as `addressed_by`; everything else is dropped as ambient chatter (D-032). |
 | **Address** | Where output goes: `event.Address{Connector, Channel, Thread}`. An event's `Origin` is the address its reply is sent to. |
-| **Allowlist** | Per-source list of admitted actor IDs (`ingest.Engine.Allow`). `DISCORD_ALLOWED_USERS` (optional), `EMAIL_ALLOWED` (required; also limits outbound mail). |
+| **Admission** | `authz.Admission`, called by the ingest engine: an event's account must be linked to an active user inside their `turns_per_hour`, or it is dropped with `authz: denied` (D-053). It replaced the per-connector allowlists. |
 | **Area** | See *Workspace area*. |
 | **Artifact** | A `{lang, body}` item in `reply`: content handed over rather than said (code, drafts, snippets). Delivered as a fenced block. |
 | **Await** | `mcpserver.Await{Question, Keys}`, returned by a trusted tool in `_meta["tobee/await"]` to park the task. Set by `user_ask`. |
@@ -28,7 +28,7 @@
 | **External server** | An MCP server configured with `MCP_SERVER_<NAME>_*`, connected over stdio (`_COMMAND`) or Streamable HTTP (`_URL`). Untrusted unless `_TRUSTED=true`. |
 | **Host (MCP host)** | `mcphost.Host`: holds one client session per MCP server, builds the catalog, routes tool calls, and enforces trust. |
 | **INDEX.md** | The per-scope memory table of contents the prompts tell the model to read first. Meant to be maintained by a human. |
-| **Ingest engine** | `ingest.Engine`: supervises sources, restarts them with backoff, dedups events, applies allowlists, and enqueues tasks. |
+| **Ingest engine** | `ingest.Engine`: supervises sources, restarts them with backoff, dedups events, runs admission, and enqueues tasks. |
 | **Instructions** | An MCP server's `instructions` string, shown to the model under `<servers>`. Built-in servers load theirs from `server/prompts/servers/<name>.md`. Hidden for untrusted servers. |
 | **JobManager** | `scheduler.JobManager`, which owns model-created jobs (cron or one-shot), their JSON files, and emits timer events as the `schedule` source. |
 | **`_meta`** | MCP's per-request/result metadata field. tobee uses `tobee/scope` (request), `tobee/verbatim` (tool definition), and `tobee/await` (result), only with trusted servers. |

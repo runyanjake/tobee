@@ -30,6 +30,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-12-21 | PWS-109 | User management and the settings web app. SQLite user store (`internal/store`, D-052 in part); ingest resolves accounts to user IDs and linked users' memory and sessions move to `users/<id>` (D-051 in part); `IDENTITY_<NAME>` entries imported once; per-user time zone in `<context>` (D-055); `users.Service` and `tobee user` (D-056); settings versioning, checked on every turn, which also drops disabled users (D-061); `tobee-web` as its own service in `web/` with its own Dockerfile, compose file and Jenkinsfile (D-062). |
 | 2026-12-22 | PWS-109 | Repository split into `server/` (the agent and its infrastructure: code, prompts, Dockerfile, compose files, Jenkinsfile, env examples), `web/` (the settings app) and the root `internal/` (code both use). Compose projects are pinned to `tobee` / `tobee-web`; the agent pipeline removes containers left by pre-move deploys. The `IDENTITY_` import moved to `server/internal/userimport` so the shared user package no longer pulls in sessions. Migrations claim their version first, so the two services can boot together (D-062). |
 | 2026-12-23 | PWS-109 | Users became independent silos (D-063): self sign-up in the web app (`WEB_SIGNUP`, `WEB_SIGNUP_CODE`), one `/settings` page acting only on the signed-in user, password change needing the current password, self-delete. Roles, owners and the users list are gone; status, links and other users' data are changed from the backend (`tobee user … disable|enable|link`). Migrations run under `BEGIN IMMEDIATE` with a retry, after the agent's CI hit `SQLITE_BUSY` when two processes opened a new database at once. |
+| 2026-12-23 | PWS-110 | Admission (D-053, first of its three points): `authz.Admission` in the ingest engine drops unknown accounts, disabled users and messages over a new per-user `turns_per_hour` (migration 2, default 60, on the settings page) before they are queued, logging `authz: denied` with a reason. The runtime no longer checks status. `DISCORD_ALLOWED_USERS` and `EMAIL_ALLOWED` removed; email reads from and sends to linked active users only. The `<connector>:<account>` person fallback is gone. `tobee user unlinked` reports account folders to link before upgrading. |
 
 ## Major Refactors & Migrations
 
@@ -96,7 +97,8 @@ The decision list was renumbered on 2026-12-20. [DECISIONS.md](DECISIONS.md#old-
 - **Only reminders ping.** Any other reply arriving after a delay — a resumed parked task, an MCP notification — is not addressed to the person (D-036).
 - **Answer matching is heuristic (D-018).** Without an explicit reply, the user's next message in that channel within 24h resumes the most recent question, even if it was about something else.
 - **Everything runs on one zone.** `TZ` is the instance's clock (D-031). A user in another zone gets the operator's wall clock, and a `TZ` change needs a restart. Logs are local time, so correlating them with UTC-stamped external systems means converting.
-- **Every DM is a turn** (D-032). With `DISCORD_ALLOWED_USERS` empty, anyone who can DM the bot can spend a turn; the allowlist is the only gate.
+- **Every DM from a linked user is a turn** (D-032), up to their `turns_per_hour`. A refused message gets no reply at all, so a user over their limit or an unlinked account sees silence; only the log says why (`authz: denied`).
+- **Users set their own rate limit.** `turns_per_hour` is editable on the user's own settings page (1–1000), so it protects against runaway loops and accidents, not against a user who wants more turns.
 - **Every message in a joined thread is a turn** (D-032). Once tobee posts in a thread it answers each following message there, even ones aimed at someone else.
 - **Discord specifics:**
   - `Thread` is never set on outbound addresses, and `Send` ignores it; a thread works only because a message in one carries the thread's own channel ID.
@@ -113,7 +115,8 @@ The decision list was renumbered on 2026-12-20. [DECISIONS.md](DECISIONS.md#old-
 - **Reasoning capture depends on the server.** Only servers that return `reasoning_content` or `reasoning` separately are captured as `agent: reasoning`; a model that writes `<think>` inside its content shows up as `agent: model text`.
 - **No container health endpoint.** Prod health is inferred from container state and boot log lines.
 
-- **Unlinked accounts still get answered.** Ingest resolves linked accounts to users, but an account nobody linked is still its own person with instance defaults; refusing it is D-053's admission check. Until then the connector allowlists (`DISCORD_ALLOWED_USERS`, `EMAIL_ALLOWED`) are the gate.
+- **Unlinked accounts' old memory is stranded.** Folders under `users/<connector>/<account>/` stay on disk but their owners are refused until the account is linked (`tobee user unlinked` lists them; linking merges them).
+- **`email_send` can mail any linked user,** not only the sender's own recipients; per-user destinations are D-058.
 - **Accounts are linked from the backend.** Nothing verifies that a Discord ID or address belongs to the person claiming it, so users can't link their own yet (PWS-111, D-063).
 - **Reminders are still keyed by connector account and formatted in `TZ`.** D-055 reaches `<context>` only; the job store moves with D-051/D-052.
 - **Parked questions from before the identity import** carry the old `person:<name>` key and can only be resumed by an explicit reply or in the same channel; they expire within 24h.
@@ -139,10 +142,11 @@ Tests cover:
 - `internal/llm/openai`: request shape (structured output, no `tools` / `tool_choice`), schema building, ordering, and sanitizing, the tool menu, invalid-output rejection, native-call acceptance
 - `internal/mcphost`: catalog, results, trust gating, server config, pinned resources
 - `internal/taskqueue`: persistence, poison tasks, park/resume, expiry, capacity
-- `internal/ingest`: dedup, allowlists, restart, runtime registration
+- `internal/ingest`: dedup before admission, denied events dropped, restart, runtime registration
+- `internal/authz`: unknown and disabled accounts refused, the hourly limit and its reset, reminders exempt
 - `internal/identity` and `internal/session`: account linking; history bounds, idle archive, transcripts
 - `internal/telemetry`: categories, correlation, content limits
-- `internal/connectors/email`: body parsing, threading headers, outbound allowlist
+- `internal/connectors/email`: body parsing, threading headers, outbound mail only to linked users
 - `internal/connectors/discord`: every addressing rule that needs no gateway lookup, role-ping matching, DM scoping
 - `internal/scheduler`: local wall-clock formatting of fire times
 - `internal/servers/{memory,status,system}`: memory path confinement and archiving, lessons pinning per user with caps, status rendering, pinned prompt resources

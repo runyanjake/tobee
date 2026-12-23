@@ -23,14 +23,15 @@ type Config struct {
 	Username string
 	Password string
 	From     string
-	Allowed  []string
+	// Known reports whether an address belongs to an active, linked user: the only
+	// senders read past the envelope and the only recipients mail goes to.
+	Known    func(ctx context.Context, address string) bool
 	Mailbox  string
 	Interval time.Duration
 }
 
 type Mailbox struct {
-	cfg     Config
-	allowed map[string]bool
+	cfg Config
 
 	mu       sync.Mutex
 	subjects map[string]string
@@ -45,8 +46,8 @@ func New(cfg Config) (*Mailbox, error) {
 	if cfg.IMAPAddr == "" || cfg.SMTPAddr == "" || cfg.Username == "" || cfg.Password == "" || cfg.From == "" {
 		return nil, fmt.Errorf("email: IMAP address, SMTP address, username, password, and from address are required")
 	}
-	if len(cfg.Allowed) == 0 {
-		return nil, fmt.Errorf("email: at least one allowed address is required")
+	if cfg.Known == nil {
+		return nil, fmt.Errorf("email: a known-sender check is required")
 	}
 	if cfg.Mailbox == "" {
 		cfg.Mailbox = "INBOX"
@@ -54,29 +55,17 @@ func New(cfg Config) (*Mailbox, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = time.Minute
 	}
-	allowed := make(map[string]bool, len(cfg.Allowed))
-	for _, a := range cfg.Allowed {
-		allowed[normalize(a)] = true
-	}
-	return &Mailbox{cfg: cfg, allowed: allowed, subjects: make(map[string]string)}, nil
+	return &Mailbox{cfg: cfg, subjects: make(map[string]string)}, nil
 }
 
 func (m *Mailbox) Name() string { return Name }
-
-func (m *Mailbox) Allowed() []string {
-	out := make([]string, 0, len(m.allowed))
-	for a := range m.allowed {
-		out = append(out, a)
-	}
-	return out
-}
 
 func (m *Mailbox) Run(ctx context.Context, emit ingest.Emit) error {
 	slog.Info("email: polling", "mailbox", m.cfg.Mailbox, "interval", m.cfg.Interval)
 	ticker := time.NewTicker(m.cfg.Interval)
 	defer ticker.Stop()
 	for {
-		m.pollOnce(emit)
+		m.pollOnce(ctx, emit)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -85,8 +74,8 @@ func (m *Mailbox) Run(ctx context.Context, emit ingest.Emit) error {
 	}
 }
 
-func (m *Mailbox) pollOnce(emit ingest.Emit) {
-	msgs, err := m.poll()
+func (m *Mailbox) pollOnce(ctx context.Context, emit ingest.Emit) {
+	msgs, err := m.poll(ctx)
 	m.mu.Lock()
 	m.polls++
 	m.lastPoll = time.Now()
@@ -108,7 +97,7 @@ func (m *Mailbox) pollOnce(emit ingest.Emit) {
 	}
 }
 
-func (m *Mailbox) Send(_ context.Context, to event.Address, text string) (string, error) {
+func (m *Mailbox) Send(ctx context.Context, to event.Address, text string) (string, error) {
 	m.mu.Lock()
 	subject, ok := m.subjects[to.Thread]
 	m.mu.Unlock()
@@ -118,12 +107,12 @@ func (m *Mailbox) Send(_ context.Context, to event.Address, text string) (string
 	case !ok:
 		subject = "Message from tobee"
 	}
-	return m.send(to.Channel, subject, text, to.Thread)
+	return m.send(ctx, to.Channel, subject, text, to.Thread)
 }
 
-func (m *Mailbox) send(to, subject, body, inReplyTo string) (string, error) {
-	if !m.allowed[normalize(to)] {
-		return "", fmt.Errorf("email: %s is not an allowed recipient", to)
+func (m *Mailbox) send(ctx context.Context, to, subject, body, inReplyTo string) (string, error) {
+	if !m.cfg.Known(ctx, normalize(to)) {
+		return "", fmt.Errorf("email: %s is not a linked tobee user", to)
 	}
 	id, err := m.smtpSend(to, subject, body, inReplyTo)
 	if err != nil {
@@ -141,12 +130,12 @@ func (m *Mailbox) Server(instructions string) *mcpserver.Server {
 	srv := mcpserver.New(Name, instructions)
 	srv.Add(mcpserver.Tool{
 		Name: "send",
-		Description: "Send an email to an allowed address. Your reply to the current conversation is " +
+		Description: "Send an email to a tobee user's linked address. Your reply to the current conversation is " +
 			"sent automatically; do not use this for it.",
 		InputSchema: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"to":      {"type": "string", "description": "Recipient address. Must be on the operator's allowlist."},
+				"to":      {"type": "string", "description": "Recipient address. Must be an email account linked to an active tobee user."},
 				"subject": {"type": "string", "description": "Subject line."},
 				"body":    {"type": "string", "description": "Plain-text body."}
 			},
@@ -166,7 +155,7 @@ func (m *Mailbox) Server(instructions string) *mcpserver.Server {
 			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == normalize(in.To) {
 				return "", fmt.Errorf("that is the current sender; your reply is delivered automatically, so call reply instead")
 			}
-			id, err := m.send(strings.TrimSpace(in.To), strings.TrimSpace(in.Subject), in.Body, "")
+			id, err := m.send(ctx, strings.TrimSpace(in.To), strings.TrimSpace(in.Subject), in.Body, "")
 			if err != nil {
 				return "", err
 			}

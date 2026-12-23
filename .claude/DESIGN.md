@@ -21,7 +21,7 @@ flowchart LR
         jobs["scheduler.JobManager"]
         resSrc["mcphost.ResourceSource<br/>(per subscribed server)"]
     end
-    engine{{"ingest.Engine<br/>supervise · dedup · allowlist"}}
+    engine{{"ingest.Engine<br/>supervise · dedup · admission"}}
     queue[("taskqueue.Queue<br/>data/tasks/{pending,parked}")]
     subgraph core["agent.Runtime (1 goroutine)"]
         ctxb["ContextBuilder"]
@@ -60,7 +60,7 @@ flowchart LR
 | Component | Package | Responsibility |
 |---|---|---|
 | `Event`, `Address` | `internal/event` | Normalized inbound event: ID (dedup key), source, kind (`message` / `timer` / `notification`), actor, origin address, message ID, in-reply-to, content. `ResumeKeys` builds the keys that match parked tasks. |
-| `ingest.Engine` | `server/internal/ingest` | `Register` / `Unregister` sources at any time. Supervises each `Source.Run` and restarts it with backoff (1s doubling to 1m; reset after 1m of health). Dedups on `(source, ID)` over the last 1024 events. Applies per-source actor allowlists. `ingest` Reporter. |
+| `ingest.Engine` | `server/internal/ingest` | `Register` / `Unregister` sources at any time. Supervises each `Source.Run` and restarts it with backoff (1s doubling to 1m; reset after 1m of health). Dedups on `(source, ID)` over the last 1024 events, then asks `authz.Admission` about every event with an actor. `ingest` Reporter. |
 | `taskqueue.Queue` | `server/internal/taskqueue` | Durable FIFO. One JSON file per pending task; capacity 256. A task is removed only on `Done` or `Park` (at-least-once). A task dequeued 2 times without finishing is dropped at boot. Also holds parked tasks (24h TTL). `tasks` Reporter. |
 | `agent.Runtime` | `server/internal/agent/runtime.go` | Serial worker. For each task: attach scope, build the system message, run the strategy, then deliver the reply or park the task. |
 | `Strategy` / `Loop` | `server/internal/agent` | A reasoning scheme: fills `Turn.Reply` or `Turn.Await`. `Loop` (`react`) is the tool-calling agent loop and the only one (D-019, D-025). |
@@ -72,7 +72,7 @@ flowchart LR
 | `mcpserver.Server` | `server/internal/mcpserver` | Builder for built-in servers. Re-attaches scope from `_meta`, turns handler errors into error results, recovers panics, and carries tobee metadata (`tobee/verbatim`, `tobee/await`). |
 | Built-in servers | `server/internal/servers/{memory,workspace,schedule,status,user,resources,system}` | `memory_*`, `workspace_*`, `reminders_*`, `status_*`, `user_ask`, `resources_*`; `system` serves the pinned prompt resources. |
 | Discord connector | `server/internal/connectors/discord` | Gateway source (addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message`, `discord` Reporter. |
-| Email connector | `server/internal/connectors/email` | IMAP poller source (allowlisted senders, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
+| Email connector | `server/internal/connectors/email` | IMAP poller source (senders linked to an active user, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
 | `JobManager` | `server/internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, one JSON file per job, `schedules` Reporter. |
 | `delivery.Router` | `server/internal/delivery` | Connector name → `Channel`; optional `Editor` and `Reactor` interfaces. |
 | `llm.Model` | `server/internal/llm` | The agent's only interface to a model: `Decide(ctx, msgs, tools)` returns exactly one tool call. `ErrInvalidDecision` marks unreadable output (D-023). |
@@ -89,7 +89,7 @@ flowchart LR
 1. Load `.env`. Read env vars (see the [README](../README.md#configuration--environment-variables)).
 2. Create the LLM client, the memory FS (`DATA_DIR/memory`, 64 KiB cap), and the workspace areas.
 3. Create the abilities registry, delivery router, task queue (`DATA_DIR/tasks`), and ingest engine. Load `IDENTITY_*` into the identity directory, give it to the engine, move any newly linked memory folders (D-027), open the session store (`DATA_DIR/sessions`, `SESSION_IDLE_TIMEOUT`, archiving through the memory server) (D-028), and create the MCP host.
-4. For each configured connector (Discord if `DISCORD_TOKEN`; email if `EMAIL_IMAP_ADDR`), register its delivery channel, ingest source, allowlist, MCP server, and Reporter. Exit if there are none.
+4. For each configured connector (Discord if `DISCORD_TOKEN`; email if `EMAIL_IMAP_ADDR`), register its delivery channel, ingest source, MCP server, and Reporter. Exit if there are none.
 5. Create `JobManager` (`DATA_DIR/scheduler/jobs`) and register it as a source.
 6. Connect the built-in servers `memory`, `status`, `schedule`, `user`, `resources`, `system` (pinned prompts; a load failure is logged, not fatal), and `workspace` (only if areas are configured). Each one's instructions come from `server/prompts/servers/<name>.md`.
 7. Connect external servers from `MCP_SERVER_*`. A failure is logged and skipped. Register a `ResourceSource` for each server with subscriptions.
@@ -102,7 +102,7 @@ flowchart LR
 ### Event flow
 
 1. A source calls `emit(event)`.
-2. The engine fills in `Source`, `ID`, `Received`, and `Actor.Person` if they are missing. It drops duplicates, then drops events whose actor is not on that source's allowlist. Events with no actor, such as timers, skip the allowlist.
+2. The engine fills in `Source`, `ID` and `Received` if they are missing and drops duplicates. Every event with an actor then goes through admission (D-053): the account must be linked to an active user who is inside their `turns_per_hour`, or it is dropped with `authz: denied`. Admission sets `Actor.Person` to the user ID. Events with no actor, such as resource notifications, skip it.
 3. `Queue.Enqueue` checks the event's resume keys against parked tasks. If one matches, the new task carries a `Resume`.
 4. The task is written to `data/tasks/pending/<nanos>-<id>.json` and the runtime is signalled.
 5. The runtime dequeues the task, increments `Attempts` on disk, and runs the turn. Then it calls `Done`, which deletes the file, or `Park`.
@@ -111,8 +111,8 @@ flowchart LR
 
 | Source | Kind | Actor | Origin | Admission |
 |---|---|---|---|---|
-| `discord` | `message` | author ID / display name | `discord:<channel>` | Addressed messages only (below). `DISCORD_CHANNEL_ID` and `DISCORD_ALLOWED_USERS` narrow further. |
-| `email` | `message` | sender address | `email:<sender>`, thread = Message-ID | `EMAIL_ALLOWED` (required). Unlisted mail is never fetched past the envelope and stays unread. |
+| `discord` | `message` | author ID / display name | `discord:<channel>` | Addressed messages only (below). `DISCORD_CHANNEL_ID` narrows further; admission decides who (D-053). |
+| `email` | `message` | sender address | `email:<sender>`, thread = Message-ID | Mail from an address not linked to an active user is never fetched past the envelope and stays unread. |
 | `schedule` | `timer` | the job creator | the creating channel | Always |
 | `mcp_<server>` | `notification` | none | `_REPLY_TO` | Server must be `_TRUSTED` |
 
@@ -185,7 +185,7 @@ flowchart LR
 | `resources` | `list`, `read` | The one read path for every server's resources, routed by the host (D-024). |
 | `system` | none; pinned resources `system://prompt/<file>` | `server/prompts/system/*.md`, read fresh each turn (D-024). |
 | `discord` | `send_message` | Any channel ID. Not for replying to the current conversation. |
-| `email` | `send` | Allowlisted recipients only, enforced in code. |
+| `email` | `send` | Only addresses linked to an active user, enforced in code. |
 
 ### Trust (D-020)
 
@@ -508,9 +508,10 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 
 ### What is built (PWS-109)
 
-- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
+- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `status`, `timezone`, `locale`, `turns_per_hour`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
 - `internal/users`: `Service` holds the rules (sign-up, a user's own name, zone and locale, password, unlink and delete; status and links are backend-only), and `Directory` resolves accounts at ingest and caches settings by version (D-061). `server/internal/userimport` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
-- `tobee user list|create|passwd|link|disable|enable|delete` is the backend's way to change any user's data (D-063).
+- `tobee user list|create|passwd|link|disable|enable|delete` is the backend's way to change any user's data (D-063). `tobee user unlinked` is the rollout dry run: it lists `users/<connector>/<account>/` memory folders that no linked account maps to, whose owners admission now refuses; the agent logs `users: unlinked folders` at boot while any remain.
+- `server/internal/authz.Admission` (PWS-110): admission only; see D-053.
 - `web/`: the `tobee-web` service (D-062): `/signup`, `/login`, `/settings` (own settings, linked accounts with unlink, password change with the current password, delete account), `/healthz`. No page names a user.
 
 ### Settings sync (D-061)
@@ -521,7 +522,7 @@ web app ──UpdateSettings(expect=v)──► users row (settings_version v+1)
 agent turn ──Version()── same? use cache ───┘  moved? Get() and re-cache
 ```
 
-The check runs once per turn in `Runtime.admit`, before the system prompt is built: a disabled user is dropped there, and the user's zone stamps `<context>`. A user who is not in the database (an unlinked account) gets instance defaults.
+Admission reads the version when an event arrives, to refuse a disabled user and apply their rate limit; the runtime reads it again once per turn, before the system prompt is built, and the user's zone stamps `<context>`. A task already queued when its user is disabled still runs.
 
 ### Permission layer (D-053)
 

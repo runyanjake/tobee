@@ -86,6 +86,7 @@ var migrations = []string{
 		csrf       TEXT NOT NULL,
 		expires_at INTEGER NOT NULL
 	);`,
+	`ALTER TABLE users ADD COLUMN turns_per_hour INTEGER NOT NULL DEFAULT 60;`,
 }
 
 // SQLite returns SQLITE_BUSY without calling the busy handler when two processes

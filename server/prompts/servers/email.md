@@ -1,1 +1,1 @@
-email_send writes to an allowed address. Not for replying to the current sender.
+email_send writes to an email account linked to an active tobee user. Not for replying to the current sender.

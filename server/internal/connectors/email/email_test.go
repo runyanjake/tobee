@@ -53,14 +53,14 @@ func TestSendRejectsUnlistedRecipient(t *testing.T) {
 	m, err := New(Config{
 		IMAPAddr: "imap.example.com:993", SMTPAddr: "smtp.example.com:587",
 		Username: "u", Password: "p", From: "tobee@example.com",
-		Allowed: []string{"Me@Example.com"},
+		Known: func(_ context.Context, a string) bool { return a == "me@example.com" },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	_, err = m.Send(context.Background(), event.Address{Connector: Name, Channel: "stranger@example.com"}, "hi")
-	if err == nil || !strings.Contains(err.Error(), "not an allowed recipient") {
-		t.Fatalf("Send() err = %v, want allowlist rejection", err)
+	if err == nil || !strings.Contains(err.Error(), "not a linked tobee user") {
+		t.Fatalf("Send() err = %v, want unlinked-recipient rejection", err)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestSendToolRefusesCurrentSender(t *testing.T) {
 	m, err := New(Config{
 		IMAPAddr: "imap.example.com:993", SMTPAddr: "smtp.example.com:587",
 		Username: "u", Password: "p", From: "tobee@example.com",
-		Allowed: []string{"me@example.com"},
+		Known: func(_ context.Context, a string) bool { return a == "me@example.com" },
 	})
 	if err != nil {
 		t.Fatal(err)

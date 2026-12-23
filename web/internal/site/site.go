@@ -263,6 +263,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq reque
 		Timezone:    r.PostFormValue("timezone"),
 		Locale:      r.PostFormValue("locale"),
 	}
+	set.TurnsPerHour, _ = strconv.Atoi(strings.TrimSpace(r.PostFormValue("turns_per_hour")))
 	_, err := s.cfg.Users.Update(r.Context(), rq.me.ID, version, set)
 	switch {
 	case err == nil:

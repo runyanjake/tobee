@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -41,8 +42,8 @@ func (msg message) event() event.Event {
 	}
 }
 
-// Mail from other senders is left unread and never parsed.
-func (m *Mailbox) poll() ([]message, error) {
+// Mail from anyone but a linked, active user is left unread and never parsed.
+func (m *Mailbox) poll(ctx context.Context) ([]message, error) {
 	c, err := m.dial()
 	if err != nil {
 		return nil, err
@@ -79,7 +80,7 @@ func (m *Mailbox) poll() ([]message, error) {
 		if buf.Envelope == nil || len(buf.Envelope.From) == 0 {
 			continue
 		}
-		if m.allowed[normalize(buf.Envelope.From[0].Addr())] {
+		if m.cfg.Known(ctx, normalize(buf.Envelope.From[0].Addr())) {
 			wanted = append(wanted, buf.UID)
 		}
 		if len(wanted) == maxPerPoll {

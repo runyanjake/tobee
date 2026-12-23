@@ -103,6 +103,8 @@ func TestBadSettingsAreRefused(t *testing.T) {
 		func(x *store.Settings) { x.Timezone = "Mars/Olympus" },
 		func(x *store.Settings) { x.Locale = "not a locale" },
 		func(x *store.Settings) { x.DisplayName = "  " },
+		func(x *store.Settings) { x.TurnsPerHour = 0 },
+		func(x *store.Settings) { x.TurnsPerHour = MaxTurnsPerHour + 1 },
 	} {
 		set := u.Settings
 		mut(&set)
@@ -174,14 +176,11 @@ func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	s.Link(ctx, u.ID, "discord", "123")
 	d := NewDirectory(s.DB)
 
-	if p := d.Person("Discord", "123"); p != u.ID {
-		t.Fatalf("Person() = %q, want %q", p, u.ID)
+	if p, err := d.Resolve(ctx, "Discord", "123"); p != u.ID || err != nil {
+		t.Fatalf("Resolve() = %q, %v; want %q", p, err, u.ID)
 	}
-	if p := d.Person("discord", " 999 "); p != "discord:999" {
-		t.Fatalf("unlinked Person() = %q", p)
-	}
-	if p := d.Person("discord", ""); p != "" {
-		t.Fatalf("no account: %q", p)
+	if p, err := d.Resolve(ctx, "discord", " 999 "); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unlinked Resolve() = %q, %v", p, err)
 	}
 	if _, ok := d.Current(ctx, "discord:999"); ok {
 		t.Fatal("unlinked account treated as a user")
@@ -210,5 +209,35 @@ func TestDirectoryRefreshesOnlyWhenTheVersionMoves(t *testing.T) {
 	}
 	if _, ok := d.Current(ctx, u.ID); ok {
 		t.Fatal("deleted user still current")
+	}
+}
+
+func TestUnlinkedListsAccountFoldersNoUserLinked(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake")
+	for _, f := range []string{
+		"users/discord/123/INDEX.md",
+		"users/discord/123/facts/cat.md",
+		"users/email/me_example_com/INDEX.md",
+		"users/discord/456/INDEX.md",
+		"users/" + u.ID + "/notes.md",
+		"shared/INDEX.md",
+	} {
+		if err := s.Memory.Write(f, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.Admin().Link(ctx, u.ID, "discord", "456"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Unlinked(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Unlinked{{"users/discord/123", 2}, {"users/email/me_example_com", 1}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("Unlinked() = %+v, want %+v", got, want)
 	}
 }

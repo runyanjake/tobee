@@ -24,6 +24,8 @@ const userUsage = `usage: tobee user <command>
   link <login> <connector> <account>        link a Discord ID or email address
   disable <login> / enable <login>          stop or resume answering a user
   delete <login>                            delete a user (their memory folder is kept)
+  unlinked                                  dry run: list memory folders of accounts no
+                                            user has linked; tobee no longer answers them
 
 Users normally sign up in the web app. This is the backend's way to change
 any user's data; the running instance picks up changes on the
@@ -141,6 +143,26 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 			return err
 		}
 		fmt.Fprintf(stdout, "deleted %s; memory kept in %s\n", u.Login, users.MemoryDir(u.ID))
+		return nil
+
+	case "unlinked":
+		list, err := svc.Unlinked(ctx)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(stdout, "every account folder is linked")
+			return nil
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "FOLDER\tFILES")
+		for _, u := range list {
+			fmt.Fprintf(tw, "%s\t%d\n", u.Folder, u.Files)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "\nLink each with: tobee user link <login> <connector> <account>")
 		return nil
 	}
 	return fmt.Errorf("unknown command %q\n\n%s", cmd, userUsage)

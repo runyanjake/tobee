@@ -9,7 +9,6 @@ import (
 
 	"github.com/runyanjake/tobee/internal/event"
 	"github.com/runyanjake/tobee/internal/scope"
-	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/telemetry"
 	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/delivery"
@@ -93,17 +92,11 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 	}
 	telemetry.Log(ctx, slog.LevelInfo, telemetry.Input, "agent: input", inputAttrs...)
 
-	loc, ok := r.admit(ctx, ev)
-	if !ok {
-		r.queue.Done(task)
-		return
-	}
-
 	turn := &Turn{
 		Ctx:          ctx,
 		Task:         task,
 		Event:        ev,
-		Conversation: NewConversation(r.ctxb.ComposeSystem(ctx, ev, loc), r.history(ev)),
+		Conversation: NewConversation(r.ctxb.ComposeSystem(ctx, ev, r.location(ctx, ev)), r.history(ev)),
 		out:          r.out,
 	}
 	turn.React(reactReceived)
@@ -120,19 +113,15 @@ func (r *Runtime) run(parent context.Context, task *taskqueue.Task) {
 	r.queue.Done(task)
 }
 
-func (r *Runtime) admit(ctx context.Context, ev event.Event) (*time.Location, bool) {
+func (r *Runtime) location(ctx context.Context, ev event.Event) *time.Location {
 	if r.users == nil {
-		return nil, true
+		return nil
 	}
 	u, ok := r.users.Current(ctx, ev.Actor.Person)
 	if !ok {
-		return nil, true
+		return nil
 	}
-	if u.Status != store.StatusActive {
-		telemetry.Logger(ctx).Warn("authz: denied", "user", u.ID, "reason", "disabled")
-		return nil, false
-	}
-	return users.Location(u, time.Local), true
+	return users.Location(u, time.Local)
 }
 
 func (r *Runtime) history(ev event.Event) []llm.Message {

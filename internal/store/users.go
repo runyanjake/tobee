@@ -18,9 +18,10 @@ const (
 )
 
 type Settings struct {
-	DisplayName string
-	Timezone    string
-	Locale      string
+	DisplayName  string
+	Timezone     string
+	Locale       string
+	TurnsPerHour int
 }
 
 type User struct {
@@ -42,7 +43,7 @@ type Integration struct {
 	CreatedAt time.Time
 }
 
-const userCols = `id, login, settings_version, display_name, status, timezone, locale, feature_flags, created_at, updated_at`
+const userCols = `id, login, settings_version, display_name, status, timezone, locale, turns_per_hour, feature_flags, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -51,7 +52,7 @@ func scanUser(r rowScanner) (User, error) {
 	var flags string
 	var created, updated int64
 	err := r.Scan(&u.ID, &u.Login, &u.Version, &u.DisplayName, &u.Status,
-		&u.Timezone, &u.Locale, &flags, &created, &updated)
+		&u.Timezone, &u.Locale, &u.TurnsPerHour, &flags, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -77,9 +78,9 @@ func (a *Admin) CreateUser(ctx context.Context, login string, s Settings, provis
 	t := now()
 	err := runTx(ctx, a.db, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO users
-			(id, login, display_name, status, timezone, locale, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, strings.ToLower(login), s.DisplayName, StatusActive, s.Timezone, s.Locale, t, t)
+			(id, login, display_name, status, timezone, locale, turns_per_hour, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, strings.ToLower(login), s.DisplayName, StatusActive, s.Timezone, s.Locale, s.TurnsPerHour, t, t)
 		if err != nil {
 			return uniqueErr(err)
 		}
@@ -146,6 +147,10 @@ func (a *Admin) Resolve(ctx context.Context, connector, account string) (string,
 		return "", ErrNotFound
 	}
 	return id, err
+}
+
+func (a *Admin) Integrations(ctx context.Context) ([]Integration, error) {
+	return queryIntegrations(ctx, a.db, `SELECT id, user_id, connector, account_id, created_at FROM user_integrations ORDER BY connector, account_id`)
 }
 
 func (a *Admin) Link(ctx context.Context, userID, connector, account string) (Integration, error) {
@@ -228,10 +233,10 @@ func (s *Scoped) Version(ctx context.Context) (int64, error) {
 
 func (s *Scoped) UpdateSettings(ctx context.Context, expect int64, set Settings) (User, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET
-		display_name = ?, timezone = ?, locale = ?,
+		display_name = ?, timezone = ?, locale = ?, turns_per_hour = ?,
 		settings_version = settings_version + 1, updated_at = ?
 		WHERE id = ? AND settings_version = ?`,
-		set.DisplayName, set.Timezone, set.Locale, now(), s.id, expect)
+		set.DisplayName, set.Timezone, set.Locale, set.TurnsPerHour, now(), s.id, expect)
 	if err != nil {
 		return User{}, fmt.Errorf("store: update settings: %w", err)
 	}
@@ -273,8 +278,12 @@ func (s *Scoped) SetPasswordHash(ctx context.Context, hash string) error {
 }
 
 func (s *Scoped) Integrations(ctx context.Context) ([]Integration, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return queryIntegrations(ctx, s.db,
 		`SELECT id, user_id, connector, account_id, created_at FROM user_integrations WHERE user_id = ? ORDER BY connector, account_id`, s.id)
+}
+
+func queryIntegrations(ctx context.Context, db *sql.DB, query string, args ...any) ([]Integration, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: integrations: %w", err)
 	}

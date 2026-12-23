@@ -190,27 +190,31 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 		t.Fatalf("settings page shows another user:\n%s", body)
 	}
 	code, body := b.post("/settings", url.Values{
-		"version": {"1"}, "display_name": {"Jake R"}, "timezone": {"Asia/Tokyo"}, "locale": {"en-GB"},
+		"version": {"1"}, "display_name": {"Jake R"}, "timezone": {"Asia/Tokyo"}, "locale": {"en-GB"}, "turns_per_hour": {"20"},
 	})
 	if code != http.StatusOK || !strings.Contains(body, "Settings saved") {
 		t.Fatalf("save: %d\n%s", code, body)
 	}
 	got, _ := s.svc.DB.For(me.ID).Get(context.Background())
-	if got.Timezone != "Asia/Tokyo" || got.DisplayName != "Jake R" || got.Version != 2 {
+	if got.Timezone != "Asia/Tokyo" || got.DisplayName != "Jake R" || got.TurnsPerHour != 20 || got.Version != 2 {
 		t.Fatalf("stored: %+v", got)
 	}
 	if o, _ := s.svc.DB.For(other.ID).Get(context.Background()); o.Version != 1 {
 		t.Fatalf("other user changed: %+v", o)
 	}
 
-	code, body = b.post("/settings", url.Values{"version": {"1"}, "display_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}})
+	code, body = b.post("/settings", url.Values{"version": {"1"}, "display_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}, "turns_per_hour": {"60"}})
 	if code != http.StatusConflict || !strings.Contains(body, "changed somewhere else") {
 		t.Fatalf("stale save: %d\n%s", code, body)
 	}
 
-	code, body = b.post("/settings", url.Values{"version": {"2"}, "display_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}})
+	code, body = b.post("/settings", url.Values{"version": {"2"}, "display_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}, "turns_per_hour": {"60"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, "Unknown time zone") || !strings.Contains(body, `value="Typed"`) {
 		t.Fatalf("bad zone: %d\n%s", code, body)
+	}
+	code, body = b.post("/settings", url.Values{"version": {"2"}, "display_name": {"Jake R"}, "timezone": {"UTC"}, "locale": {"en-US"}, "turns_per_hour": {"many"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "Messages per hour must be") {
+		t.Fatalf("bad rate limit: %d\n%s", code, body)
 	}
 
 	links, _ := s.svc.DB.For(other.ID).Integrations(context.Background())

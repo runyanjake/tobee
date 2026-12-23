@@ -22,19 +22,8 @@ func NewDirectory(db *store.DB) *Directory {
 	return &Directory{db: db, cache: map[string]store.User{}}
 }
 
-func (d *Directory) Person(connector, account string) string {
-	if account == "" {
-		return ""
-	}
-	id, err := d.db.Admin().Resolve(context.Background(), connector, account)
-	if err == nil {
-		return id
-	}
-	if !errors.Is(err, store.ErrNotFound) {
-		slog.Error("users: account lookup failed; treating as unlinked", "connector", connector, "err", err)
-	}
-	c, a := store.NormalizeAccount(connector, account)
-	return c + ":" + a
+func (d *Directory) Resolve(ctx context.Context, connector, account string) (string, error) {
+	return d.db.Admin().Resolve(ctx, connector, account)
 }
 
 func IsUserID(person string) bool { return strings.HasPrefix(person, "u-") }
