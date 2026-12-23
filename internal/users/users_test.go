@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -306,5 +307,126 @@ func TestRevokedCodeStopsWorking(t *testing.T) {
 	}
 	if _, err := s.ConfirmLink(ctx, "discord", "1", code); !errors.Is(err, ErrLinkCode) {
 		t.Fatalf("revoked code: err = %v", err)
+	}
+}
+
+func TestCreateSeedsOneRowPerFeature(t *testing.T) {
+	s := newService(t)
+	u := create(t, s, "jake@example.com")
+	if len(u.Features) != len(Features) {
+		t.Fatalf("Features = %v, want one per registry entry", u.Features)
+	}
+	for _, f := range Features {
+		if on, ok := u.Features[f.Key]; !ok || on != f.Default {
+			t.Errorf("%s = %v (present %v), want %v", f.Key, on, ok, f.Default)
+		}
+	}
+	if !u.Features["discord"] || u.Features["email"] {
+		t.Fatalf("defaults: %v", u.Features)
+	}
+}
+
+func TestEnabledFallsBackToTheRegistry(t *testing.T) {
+	for _, tc := range []struct {
+		features map[string]bool
+		key      string
+		want     bool
+	}{
+		{nil, "discord", true},
+		{nil, "email", false},
+		{map[string]bool{"discord": false}, "discord", false},
+		{map[string]bool{"email": true}, "email", true},
+		{map[string]bool{"slack": true}, "slack", false},
+		{nil, "slack", false},
+	} {
+		if got := Enabled(store.User{Features: tc.features}, tc.key); got != tc.want {
+			t.Errorf("Enabled(%v, %q) = %v, want %v", tc.features, tc.key, got, tc.want)
+		}
+	}
+	if _, ok := FeatureByKey("slack"); ok {
+		t.Fatal("unknown key found")
+	}
+	if f, ok := FeatureByKey("email"); !ok || f.Available {
+		t.Fatalf("email = %+v, %v", f, ok)
+	}
+}
+
+func TestSetFeatureValidatesAndRefreshesTheDirectory(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	d := NewDirectory(s.DB)
+	d.Current(ctx, u.ID)
+
+	if err := s.SetFeature(ctx, u.ID, "slack", true); err == nil || err.Error() != `unknown feature "slack"` {
+		t.Fatalf("unknown: err = %v", err)
+	}
+	if err := s.SetFeature(ctx, u.ID, "email", true); err == nil || err.Error() != "email isn't available yet" {
+		t.Fatalf("unavailable: err = %v", err)
+	}
+	if err := s.SetFeature(ctx, u.ID, "email", false); err != nil {
+		t.Fatalf("turning an unavailable feature off: %v", err)
+	}
+	if err := s.SetFeature(ctx, u.ID, "discord", false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := d.Current(ctx, u.ID)
+	if Enabled(got, "discord") || got.Version != u.Version+2 {
+		t.Fatalf("not refreshed: %+v", got)
+	}
+}
+
+func TestDiscordChannelValidation(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	u := create(t, s, "jake@example.com")
+	d := NewDirectory(s.DB)
+	d.Current(ctx, u.ID)
+
+	for _, tc := range []struct{ id, label, want string }{
+		{"123", "", "that doesn't look like a Discord channel ID"},
+		{"12345678901234567a", "", "that doesn't look like a Discord channel ID"},
+		{"123456789012345678901", "", "that doesn't look like a Discord channel ID"},
+		{"123456789012345678", strings.Repeat("x", 65), "label must be at most 64 characters"},
+	} {
+		if _, err := s.AddDiscordChannel(ctx, u.ID, tc.id, tc.label); err == nil || err.Error() != tc.want {
+			t.Errorf("Add(%q, %d-char label): err = %v, want %q", tc.id, len(tc.label), err, tc.want)
+		}
+	}
+
+	c, err := s.AddDiscordChannel(ctx, u.ID, " 123456789012345678 ", " "+strings.Repeat("é", 64)+" ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ChannelID != "123456789012345678" || c.Label != strings.Repeat("é", 64) {
+		t.Fatalf("not trimmed: %+v", c)
+	}
+	if _, err := s.AddDiscordChannel(ctx, u.ID, "123456789012345678", ""); err == nil || err.Error() != "that channel is already added" {
+		t.Fatalf("duplicate: err = %v", err)
+	}
+	got, _ := d.Current(ctx, u.ID)
+	if len(got.DiscordChannels) != 1 || got.DiscordChannels[0] != c.ChannelID {
+		t.Fatalf("Directory not refreshed after add: %+v", got)
+	}
+
+	for i := 1; i < 25; i++ {
+		if _, err := s.AddDiscordChannel(ctx, u.ID, fmt.Sprintf("1%017d", i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.AddDiscordChannel(ctx, u.ID, "99999999999999999", ""); err == nil || err.Error() != "you can add up to 25 channels" {
+		t.Fatalf("cap: err = %v", err)
+	}
+
+	other := create(t, s, "ana@example.com")
+	if err := s.RemoveDiscordChannel(ctx, other.ID, c.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("removed another user's channel: err = %v", err)
+	}
+	if err := s.RemoveDiscordChannel(ctx, u.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = d.Current(ctx, u.ID)
+	if len(got.DiscordChannels) != 24 || got.DiscordChannels[0] == c.ChannelID {
+		t.Fatalf("Directory not refreshed after remove: %v", got.DiscordChannels)
 	}
 }

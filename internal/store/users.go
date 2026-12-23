@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,10 +32,18 @@ type User struct {
 	Email   string
 	Version int64
 	Settings
-	Status       string
-	FeatureFlags map[string]bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	Status          string
+	Features        map[string]bool
+	DiscordChannels []string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type DiscordChannel struct {
+	ID        int64
+	ChannelID string
+	Label     string
+	CreatedAt time.Time
 }
 
 type Integration struct {
@@ -49,24 +56,20 @@ type Integration struct {
 	VerifiedAt time.Time
 }
 
-const userCols = `id, login, settings_version, first_name, last_name, status, timezone, locale, feature_flags, created_at, updated_at`
+const userCols = `id, login, settings_version, first_name, last_name, status, timezone, locale, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanUser(r rowScanner) (User, error) {
 	var u User
-	var flags string
 	var created, updated int64
 	err := r.Scan(&u.ID, &u.Email, &u.Version, &u.FirstName, &u.LastName, &u.Status,
-		&u.Timezone, &u.Locale, &flags, &created, &updated)
+		&u.Timezone, &u.Locale, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
 	if err != nil {
 		return User{}, err
-	}
-	if err := json.Unmarshal([]byte(flags), &u.FeatureFlags); err != nil {
-		return User{}, fmt.Errorf("feature_flags of %s: %w", u.ID, err)
 	}
 	u.CreatedAt, u.UpdatedAt = time.Unix(created, 0), time.Unix(updated, 0)
 	return u, nil
@@ -81,7 +84,9 @@ func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSp
 // Cross-user access for the backend only. Never hand it to tools or web handlers.
 type Admin struct{ db *sql.DB }
 
-func (a *Admin) CreateUser(ctx context.Context, email string, s Settings, provision func(id string) error) (User, error) {
+// features seeds one user_features row per key; the users layer passes the
+// registry defaults so this package needn't import it.
+func (a *Admin) CreateUser(ctx context.Context, email string, s Settings, features map[string]bool, provision func(id string) error) (User, error) {
 	id := NewUserID()
 	t := now()
 	err := runTx(ctx, a.db, func(tx *sql.Tx) error {
@@ -91,6 +96,12 @@ func (a *Admin) CreateUser(ctx context.Context, email string, s Settings, provis
 			id, NormalizeEmail(email), s.FirstName, s.LastName, s.Name(), StatusActive, s.Timezone, s.Locale, t, t)
 		if err != nil {
 			return uniqueErr(err)
+		}
+		for key, on := range features {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO user_features (user_id, feature, enabled, updated_at) VALUES (?, ?, ?, ?)`,
+				id, key, on, t); err != nil {
+				return err
+			}
 		}
 		if provision != nil {
 			return provision(id)
@@ -121,7 +132,7 @@ func (a *Admin) Users(ctx context.Context) ([]User, error) {
 }
 
 func (a *Admin) User(ctx context.Context, id string) (User, error) {
-	return scanUser(a.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+	return (&Scoped{db: a.db, id: id}).Get(ctx)
 }
 
 func (a *Admin) UserByEmail(ctx context.Context, email string) (User, error) {
@@ -222,6 +233,22 @@ func (a *Admin) Unlink(ctx context.Context, userID string, integrationID int64) 
 	return oneRow(res)
 }
 
+// A pending link code counts as linked: without it a first-time user could never
+// reach the bot to link.
+func (a *Admin) DiscordWanted(ctx context.Context) (bool, error) {
+	var wanted bool
+	err := a.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM users u JOIN user_features f ON f.user_id = u.id AND f.feature = 'discord' AND f.enabled = 1
+		WHERE u.status = ? AND (
+			EXISTS (SELECT 1 FROM user_integrations i WHERE i.user_id = u.id AND i.connector = 'discord')
+			OR EXISTS (SELECT 1 FROM link_codes c WHERE c.user_id = u.id AND c.expires_at >= ?)))`,
+		StatusActive, now()).Scan(&wanted)
+	if err != nil {
+		return false, fmt.Errorf("store: discord wanted: %w", err)
+	}
+	return wanted, nil
+}
+
 type WebSession struct {
 	UserID  string
 	CSRF    string
@@ -264,7 +291,123 @@ type Scoped struct {
 func (s *Scoped) ID() string { return s.id }
 
 func (s *Scoped) Get(ctx context.Context) (User, error) {
-	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, s.id))
+	u, err := scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, s.id))
+	if err != nil {
+		return User{}, err
+	}
+	if u.Features, err = s.features(ctx); err != nil {
+		return User{}, err
+	}
+	chans, err := s.DiscordChannels(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	for _, c := range chans {
+		u.DiscordChannels = append(u.DiscordChannels, c.ChannelID)
+	}
+	return u, nil
+}
+
+func (s *Scoped) features(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT feature, enabled FROM user_features WHERE user_id = ?`, s.id)
+	if err != nil {
+		return nil, fmt.Errorf("store: features: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		var on bool
+		if err := rows.Scan(&key, &on); err != nil {
+			return nil, fmt.Errorf("store: features: %w", err)
+		}
+		out[key] = on
+	}
+	return out, rows.Err()
+}
+
+func (s *Scoped) SetFeature(ctx context.Context, key string, enabled bool) error {
+	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := bumpVersion(ctx, tx, s.id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO user_features (user_id, feature, enabled, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (user_id, feature) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
+			s.id, key, enabled, now())
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store: set feature: %w", err)
+	}
+	return nil
+}
+
+func (s *Scoped) DiscordChannels(ctx context.Context) ([]DiscordChannel, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, channel_id, label, created_at FROM user_discord_channels WHERE user_id = ? ORDER BY created_at, id`, s.id)
+	if err != nil {
+		return nil, fmt.Errorf("store: discord channels: %w", err)
+	}
+	defer rows.Close()
+	var out []DiscordChannel
+	for rows.Next() {
+		var c DiscordChannel
+		var created int64
+		if err := rows.Scan(&c.ID, &c.ChannelID, &c.Label, &created); err != nil {
+			return nil, fmt.Errorf("store: discord channels: %w", err)
+		}
+		c.CreatedAt = time.Unix(created, 0)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Scoped) AddDiscordChannel(ctx context.Context, channelID, label string) (DiscordChannel, error) {
+	c := DiscordChannel{ChannelID: channelID, Label: label}
+	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := bumpVersion(ctx, tx, s.id); err != nil {
+			return err
+		}
+		t := now()
+		res, err := tx.ExecContext(ctx, `INSERT INTO user_discord_channels (user_id, channel_id, label, created_at) VALUES (?, ?, ?, ?)`,
+			s.id, channelID, label, t)
+		if err != nil {
+			return uniqueErr(err)
+		}
+		c.ID, _ = res.LastInsertId()
+		c.CreatedAt = time.Unix(t, 0)
+		return nil
+	})
+	if err != nil {
+		return DiscordChannel{}, fmt.Errorf("store: add discord channel: %w", err)
+	}
+	return c, nil
+}
+
+func (s *Scoped) RemoveDiscordChannel(ctx context.Context, id int64) error {
+	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM user_discord_channels WHERE id = ? AND user_id = ?`, id, s.id)
+		if err != nil {
+			return err
+		}
+		if err := oneRow(res); err != nil {
+			return err
+		}
+		return bumpVersion(ctx, tx, s.id)
+	})
+	if err != nil {
+		return fmt.Errorf("store: remove discord channel: %w", err)
+	}
+	return nil
+}
+
+// Every feature or channel write bumps the version so users.Directory reloads.
+func bumpVersion(ctx context.Context, tx *sql.Tx, userID string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE users SET settings_version = settings_version + 1, updated_at = ? WHERE id = ?`, now(), userID)
+	if err != nil {
+		return err
+	}
+	return oneRow(res)
 }
 
 func (s *Scoped) Version(ctx context.Context) (int64, error) {

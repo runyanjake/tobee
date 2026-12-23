@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -25,7 +26,7 @@ func settings(name string) Settings {
 
 func mustCreate(t *testing.T, db *DB, email string) User {
 	t.Helper()
-	u, err := db.Admin().CreateUser(context.Background(), email, settings(email), nil)
+	u, err := db.Admin().CreateUser(context.Background(), email, settings(email), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestOpenTwiceKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := db.Admin().CreateUser(context.Background(), "Jake@Example.com", settings("Jake"), nil)
+	u, _ := db.Admin().CreateUser(context.Background(), "Jake@Example.com", settings("Jake"), nil, nil)
 	db.Close()
 	db, err = Open(path)
 	if err != nil {
@@ -54,7 +55,7 @@ func TestCreateUserRollsBackWhenProvisioningFails(t *testing.T) {
 	db := open(t)
 	ctx := context.Background()
 	var gotID string
-	_, err := db.Admin().CreateUser(ctx, "jake", settings("Jake"), func(id string) error {
+	_, err := db.Admin().CreateUser(ctx, "jake", settings("Jake"), nil, func(id string) error {
 		gotID = id
 		return errors.New("disk full")
 	})
@@ -72,7 +73,7 @@ func TestCreateUserRollsBackWhenProvisioningFails(t *testing.T) {
 func TestEmailIsUnique(t *testing.T) {
 	db := open(t)
 	mustCreate(t, db, "jake@example.com")
-	if _, err := db.Admin().CreateUser(context.Background(), " JAKE@example.com", settings("Other"), nil); !errors.Is(err, ErrConflict) {
+	if _, err := db.Admin().CreateUser(context.Background(), " JAKE@example.com", settings("Other"), nil, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
 }
@@ -349,4 +350,204 @@ func mustCreateLinkCode(t *testing.T, h *Scoped, codeHash string, ttl time.Durat
 	if err := h.CreateLinkCode(context.Background(), codeHash, time.Now().Add(ttl)); err != nil {
 		t.Fatal(err)
 	}
+}
+func countRows(t *testing.T, db *DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := db.sql.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestFreshDBMigratesToTheLatestVersion(t *testing.T) {
+	db := open(t)
+	if n := countRows(t, db, `SELECT MAX(version) FROM schema_migrations`); n != len(migrations) || n < 5 {
+		t.Fatalf("schema version = %d, want %d", n, len(migrations))
+	}
+}
+
+func TestFeaturesMigrationSeedsExistingUsers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tobee.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs := []string{`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`}
+	qs = append(qs, migrations[:4]...)
+	qs = append(qs,
+		`INSERT INTO schema_migrations VALUES (1, 0), (2, 0), (3, 0), (4, 0)`,
+		`INSERT INTO users (id, login, display_name, timezone, created_at, updated_at) VALUES ('u-1', 'jake', 'Jake', 'UTC', 0, 0)`,
+	)
+	for _, q := range qs {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.Admin().User(context.Background(), "u-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"discord": true, "email": false}; !reflect.DeepEqual(u.Features, want) {
+		t.Fatalf("Features = %v, want %v", u.Features, want)
+	}
+	if len(u.DiscordChannels) != 0 {
+		t.Fatalf("DiscordChannels = %v", u.DiscordChannels)
+	}
+}
+
+func TestCreateUserSeedsFeatures(t *testing.T) {
+	db := open(t)
+	u, err := db.Admin().CreateUser(context.Background(), "jake", settings("Jake"), map[string]bool{"discord": true, "email": false}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"discord": true, "email": false}; !reflect.DeepEqual(u.Features, want) {
+		t.Fatalf("Features = %v, want %v", u.Features, want)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM user_features WHERE user_id = ?`, u.ID); n != 2 {
+		t.Fatalf("%d feature rows, want 2", n)
+	}
+}
+
+func TestSetFeatureUpsertsAndBumpsVersion(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	u := mustCreate(t, db, "jake")
+	h := db.For(u.ID)
+	for i, on := range []bool{true, false} {
+		if err := h.SetFeature(ctx, "discord", on); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := h.Get(ctx)
+		if got.Features["discord"] != on || got.Version != u.Version+int64(i)+1 {
+			t.Fatalf("after SetFeature(%v): %+v", on, got)
+		}
+	}
+	if err := db.For("u-missing").SetFeature(ctx, "discord", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing user: err = %v", err)
+	}
+}
+
+func TestDiscordChannelsAreScopedAndBumpVersion(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	jake, ana := mustCreate(t, db, "jake"), mustCreate(t, db, "ana")
+	h := db.For(jake.ID)
+
+	a, err := h.AddDiscordChannel(ctx, "111111111111111111", "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.AddDiscordChannel(ctx, "222222222222222222", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.AddDiscordChannel(ctx, "111111111111111111", "again"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate: err = %v", err)
+	}
+	if _, err := db.For(ana.ID).AddDiscordChannel(ctx, "111111111111111111", ""); err != nil {
+		t.Fatalf("a channel is unique per user only: %v", err)
+	}
+	got, _ := h.Get(ctx)
+	if want := []string{"111111111111111111", "222222222222222222"}; !reflect.DeepEqual(got.DiscordChannels, want) || got.Version != jake.Version+2 {
+		t.Fatalf("after adds: %+v", got)
+	}
+	list, err := h.DiscordChannels(ctx)
+	if err != nil || len(list) != 2 || list[0].ID != a.ID || list[0].Label != "general" {
+		t.Fatalf("DiscordChannels() = %+v, %v", list, err)
+	}
+
+	if err := db.For(ana.ID).RemoveDiscordChannel(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed another user's channel: err = %v", err)
+	}
+	if err := h.RemoveDiscordChannel(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.RemoveDiscordChannel(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second remove: err = %v", err)
+	}
+	got, _ = h.Get(ctx)
+	if want := []string{"222222222222222222"}; !reflect.DeepEqual(got.DiscordChannels, want) || got.Version != jake.Version+3 {
+		t.Fatalf("after remove: %+v", got)
+	}
+}
+
+func TestDeleteUserCascadesToFeaturesAndChannels(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	u, _ := db.Admin().CreateUser(ctx, "jake", settings("Jake"), map[string]bool{"discord": true}, nil)
+	db.For(u.ID).AddDiscordChannel(ctx, "111111111111111111", "")
+	if err := db.Admin().DeleteUser(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM user_features WHERE user_id = ?`, u.ID); n != 0 {
+		t.Fatalf("%d feature rows outlived the user", n)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM user_discord_channels WHERE user_id = ?`, u.ID); n != 0 {
+		t.Fatalf("%d channel rows outlived the user", n)
+	}
+}
+
+func TestDiscordWanted(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, db *DB)
+		want  bool
+	}{
+		{"no users", func(t *testing.T, db *DB) {}, false},
+		{"active enabled linked", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, true)
+			db.Admin().Link(ctx, u.ID, "discord", "1")
+		}, true},
+		{"active enabled unexpired code only", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, true)
+			mustCreateLinkCode(t, db.For(u.ID), "code", time.Hour)
+		}, true},
+		{"expired code only", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, true)
+			mustCreateLinkCode(t, db.For(u.ID), "code", -time.Hour)
+		}, false},
+		{"linked to another connector only", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, true)
+			db.Admin().Link(ctx, u.ID, "email", "j@example.com")
+		}, false},
+		{"disabled feature", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, false)
+			db.Admin().Link(ctx, u.ID, "discord", "1")
+		}, false},
+		{"no feature row", func(t *testing.T, db *DB) {
+			u := mustCreate(t, db, "jake")
+			db.Admin().Link(ctx, u.ID, "discord", "1")
+		}, false},
+		{"disabled user", func(t *testing.T, db *DB) {
+			u := wantedUser(t, db, true)
+			db.Admin().Link(ctx, u.ID, "discord", "1")
+			db.For(u.ID).SetStatus(ctx, StatusDisabled)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := open(t)
+			tc.setup(t, db)
+			got, err := db.Admin().DiscordWanted(ctx)
+			if err != nil || got != tc.want {
+				t.Fatalf("DiscordWanted() = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func wantedUser(t *testing.T, db *DB, discord bool) User {
+	t.Helper()
+	u, err := db.Admin().CreateUser(context.Background(), "jake", settings("Jake"), map[string]bool{"discord": discord}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

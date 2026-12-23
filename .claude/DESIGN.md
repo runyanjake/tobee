@@ -470,6 +470,8 @@ Decisions D-051 to D-059 move tobee from a personal bot to a multi-user live ser
 |---|---|---|
 | `users` | `id` | Identity and settings (below). Split into `users` + `user_settings` on the same `id` if it grows too wide (D-056). |
 | `user_integrations` | `id`; unique `(connector, account_id)` | One row per linked connector account: `user_id`, `connector`, `account_id`, `config` (JSON, per connector), `enabled`, `verified_at`. |
+| `user_features` | `(user_id, feature)` | One row per user per registered feature (`users.Features`): `enabled`, `updated_at`. Seeded from the registry defaults at creation (built, PWS-116). |
+| `user_discord_channels` | `id`; unique `(user_id, channel_id)` | Server channels the user lets tobee answer them in: `channel_id`, `label`. Two users may list the same channel (built, PWS-116). |
 | `jobs` | `id` | Reminders (built, PWS-112): `user_id`, schedule (`cron` or `at` in unix seconds, `timezone`), `prompt`, the origin address, and the `account` to ping. Replaced `data/scheduler/jobs/*.json`. |
 | `sessions` | `user_id` | The live session (D-028). Replaces `data/sessions/*.json`. |
 | `tasks` | `id` | Pending, in-flight and parked tasks, with `user_id`, `state`, `attempts`, and resume keys. Replaces `data/tasks/`. |
@@ -496,7 +498,7 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 | `turns_per_hour` | int | 60 | — (rate limit, D-053) |
 | `workspace_areas` | JSON list of area names | `[]` | every user seeing every area (D-011) |
 | `mcp_servers` | JSON list of external server names | `[]` | every user getting every server (D-020) |
-| `feature_flags` | JSON object | `{}` | — (user-facing flags, read through D-053) |
+| `feature_flags` | JSON object | `{}` | legacy and unread; features live in `user_features` |
 | `created_at`, `updated_at` | timestamp | now | — |
 
 `user_integrations.config` by connector:
@@ -508,11 +510,11 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 
 ### Provisioning (D-056)
 
-`CreateUser(email, first_name, last_name)` runs in one transaction, whether from sign-up or the backend: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. People create themselves through the web app's sign-up; the backend uses the `tobee user …` subcommand. There are no roles: no user can act on another (D-063).
+`CreateUser(email, first_name, last_name)` runs in one transaction, whether from sign-up or the backend: it inserts the `users` row with defaults, one `user_features` row per registered feature with its default, and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. People create themselves through the web app's sign-up; the backend uses the `tobee user …` subcommand. There are no roles: no user can act on another (D-063).
 
 ### What is built (PWS-109)
 
-- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login` holding the sign-in email, `first_name`, `last_name`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063, and `display_name` is written but not read, D-064), `user_integrations` (`connector`, `account_id`, `verified_at`, no `config` yet), `link_codes` (hashed one-time codes, D-065), `web_sessions`. The other settings columns above are added when something reads them.
+- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login` holding the sign-in email, `first_name`, `last_name`, `status`, `timezone`, `locale`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063, `display_name` is written but not read, D-064, and `feature_flags` is unread since migration 5), `user_integrations` (`connector`, `account_id`, `verified_at`, no `config` yet), `link_codes` (hashed one-time codes, D-065), `user_features` (per-user feature switches; `store.User.Features`), `user_discord_channels` (per-user server channels; `store.User.DiscordChannels`), `web_sessions`. Every feature or channel write bumps `settings_version`, so `users.Directory` reloads them. `Admin.DiscordWanted` reports whether any active user has `discord` on and a linked Discord account or a pending link code. The other settings columns above are added when something reads them.
 - `internal/users`: `Service` holds the rules (sign-up, a user's own name, zone and locale, password, verified self-linking with a one-time code, unlink and delete; status and unverified links are backend-only), and `Directory` resolves accounts at ingest and caches settings by version (D-061). `server/internal/userimport` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
 - `tobee user list|create|email|passwd|link|disable|enable|delete`, each naming the user by email, is the backend's way to change any user's data (D-063).
 - `web/`: the `tobee-web` service (D-062): `/signup` (first and last name, email, password), `/login` (email and password), `/settings` (own name, zone and locale, linked accounts with link by code and unlink, password change with the current password, delete account), `/healthz`. No page names a user.
