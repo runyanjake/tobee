@@ -41,7 +41,7 @@ func importPerson(ctx context.Context, svc *users.Service, name string, accounts
 	oldDir := "users/" + name
 	// The name stands in for the sign-in email, so an imported user can't sign in
 	// to the web app until the backend sets one with `tobee user email`.
-	u, err := admin.CreateUser(ctx, name, svc.DefaultSettings(name, ""), func(id string) error {
+	u, err := admin.CreateUser(ctx, name, svc.DefaultSettings(name, ""), users.FeatureDefaults(), func(id string) error {
 		if svc.Memory != nil && svc.Memory.DirExists(oldDir) {
 			return svc.Memory.Rename(oldDir, users.MemoryDir(id))
 		}

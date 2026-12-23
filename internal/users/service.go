@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/runyanjake/tobee/internal/sandboxfs"
 	"github.com/runyanjake/tobee/internal/scope"
@@ -69,7 +70,7 @@ func (s *Service) Create(ctx context.Context, n NewUser) (store.User, error) {
 			return store.User{}, err
 		}
 	}
-	u, err := s.DB.Admin().CreateUser(ctx, email, set, s.Provision)
+	u, err := s.DB.Admin().CreateUser(ctx, email, set, FeatureDefaults(), s.Provision)
 	if err != nil {
 		return store.User{}, err
 	}
@@ -139,6 +140,75 @@ func (s *Service) Delete(ctx context.Context, userID string) error {
 		return err
 	}
 	slog.Info("users: user deleted", "user", userID, "memory_kept", MemoryDir(userID))
+	return nil
+}
+
+func (s *Service) SetFeature(ctx context.Context, userID, key string, enabled bool) error {
+	f, ok := FeatureByKey(key)
+	if !ok {
+		return fmt.Errorf("unknown feature %q", key)
+	}
+	if enabled && !f.Available {
+		return fmt.Errorf("%s isn't available yet", f.Key)
+	}
+	if err := s.DB.For(userID).SetFeature(ctx, key, enabled); err != nil {
+		return err
+	}
+	slog.Info("users: feature changed", "user", userID, "feature", key, "enabled", enabled)
+	return nil
+}
+
+const (
+	maxDiscordChannels = 25
+	maxChannelLabelLen = 64
+)
+
+var (
+	channelIDRe = regexp.MustCompile(`^[0-9]{17,20}$`)
+
+	errBadChannelID    = errors.New("that doesn't look like a Discord channel ID")
+	errLabelTooLong    = fmt.Errorf("label must be at most %d characters", maxChannelLabelLen)
+	errTooManyChannels = fmt.Errorf("you can add up to %d channels", maxDiscordChannels)
+	errChannelExists   = errors.New("that channel is already added")
+)
+
+func (s *Service) AddDiscordChannel(ctx context.Context, userID, channelID, label string) (store.DiscordChannel, error) {
+	channelID, label = strings.TrimSpace(channelID), strings.TrimSpace(label)
+	if !channelIDRe.MatchString(channelID) {
+		return store.DiscordChannel{}, errBadChannelID
+	}
+	if utf8.RuneCountInString(label) > maxChannelLabelLen {
+		return store.DiscordChannel{}, errLabelTooLong
+	}
+	h := s.DB.For(userID)
+	existing, err := h.DiscordChannels(ctx)
+	if err != nil {
+		return store.DiscordChannel{}, err
+	}
+	for _, c := range existing {
+		if c.ChannelID == channelID {
+			return store.DiscordChannel{}, errChannelExists
+		}
+	}
+	if len(existing) >= maxDiscordChannels {
+		return store.DiscordChannel{}, errTooManyChannels
+	}
+	c, err := h.AddDiscordChannel(ctx, channelID, label)
+	if errors.Is(err, store.ErrConflict) {
+		return store.DiscordChannel{}, errChannelExists
+	}
+	if err != nil {
+		return store.DiscordChannel{}, err
+	}
+	slog.Info("users: discord channel added", "user", userID, "channel", channelID)
+	return c, nil
+}
+
+func (s *Service) RemoveDiscordChannel(ctx context.Context, userID string, id int64) error {
+	if err := s.DB.For(userID).RemoveDiscordChannel(ctx, id); err != nil {
+		return err
+	}
+	slog.Info("users: discord channel removed", "user", userID, "id", id)
 	return nil
 }
 

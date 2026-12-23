@@ -58,6 +58,7 @@ func (d *DB) For(userID string) *Scoped { return &Scoped{db: d.sql, id: userID} 
 // users.display_name is written but not read; both stay until a later release so
 // an older build of either service keeps working. users.login holds the sign-in
 // email. user_integrations.verified_at is NULL for a link the backend made.
+// users.feature_flags is unread since migration 5 moved features to user_features.
 var migrations = []string{
 	`CREATE TABLE users (
 		id               TEXT PRIMARY KEY,
@@ -114,6 +115,24 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL
 	);
 	CREATE INDEX link_codes_user ON link_codes(user_id);`,
+	`CREATE TABLE user_features (
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		feature    TEXT NOT NULL,
+		enabled    INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (user_id, feature)
+	);
+	INSERT INTO user_features (user_id, feature, enabled, updated_at) SELECT id, 'discord', 1, CAST(strftime('%s','now') AS INTEGER) FROM users;
+	INSERT INTO user_features (user_id, feature, enabled, updated_at) SELECT id, 'email',   0, CAST(strftime('%s','now') AS INTEGER) FROM users;
+	CREATE TABLE user_discord_channels (
+		id         INTEGER PRIMARY KEY,
+		user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		channel_id TEXT NOT NULL,
+		label      TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		UNIQUE (user_id, channel_id)
+	);
+	CREATE INDEX user_discord_channels_channel ON user_discord_channels(channel_id);`,
 }
 
 // SQLite returns SQLITE_BUSY without calling the busy handler when two processes

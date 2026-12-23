@@ -52,8 +52,8 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
 | `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
-| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `web_sessions`, `jobs`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
-| `internal/users/` | Shared. User management rules (`Service`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
+| `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `user_features`, `user_discord_channels`, `web_sessions`, `jobs`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
+| `internal/users/` | Shared. User management rules (`Service`), the feature registry (`Features`, `Enabled`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
 | `internal/scope/`, `internal/event/` | Shared. Per-turn user/channel scope (on `context.Context` and in MCP `_meta`); `Event`, `Address`, `Actor`, resume keys. |
 | `internal/telemetry/` | Shared. Log categories and correlation (D-022). |
