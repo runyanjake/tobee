@@ -1,6 +1,7 @@
 package users
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -53,4 +54,10 @@ func CheckPassword(hash, password string) bool {
 	}
 	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// VerifyPassword reports whether password is login's current password.
+func (s *Service) VerifyPassword(ctx context.Context, login, password string) bool {
+	_, err := s.Authenticate(ctx, login, password)
+	return err == nil
 }

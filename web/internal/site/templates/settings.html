@@ -1,0 +1,58 @@
+{{define "content"}}
+{{$u := .User}}
+<h1>{{$u.DisplayName}} <small>{{$u.Login}}</small></h1>
+
+<h2>Settings</h2>
+<form method="post" action="/settings" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="version" value="{{$u.Version}}">
+  <label>Display name <input name="display_name" value="{{$u.DisplayName}}" required maxlength="64"></label>
+  <label>Time zone <input name="timezone" value="{{$u.Timezone}}" required list="zones"></label>
+  <datalist id="zones">
+    <option value="UTC"><option value="America/Los_Angeles"><option value="America/Denver"><option value="America/Chicago">
+    <option value="America/New_York"><option value="Pacific/Honolulu"><option value="Europe/London"><option value="Europe/Berlin">
+    <option value="Asia/Tokyo"><option value="Australia/Sydney">
+  </datalist>
+  <label>Locale <input name="locale" value="{{$u.Locale}}" required></label>
+  <p class="hint">tobee picks up changes from your next message.</p>
+  <button type="submit">Save settings</button>
+</form>
+
+<h2>Linked accounts</h2>
+<p class="hint">tobee knows it's you when you write from one of these accounts.</p>
+<table>
+  <thead><tr><th>Connector</th><th>Account</th><th>Linked</th><th></th></tr></thead>
+  <tbody>
+  {{range .Links}}
+    <tr>
+      <td>{{.Connector}}</td><td>{{.AccountID}}</td><td>{{date .CreatedAt}}</td>
+      <td>
+        <form method="post" action="/settings/integrations/{{.ID}}/delete" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button type="submit" class="link danger">Unlink</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4">No accounts linked yet. Linking your Discord or email account from here is coming soon.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+
+<h2>Password</h2>
+<form method="post" action="/settings/password" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+  <label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+  <label>Confirm <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+  <button type="submit">Change password</button>
+</form>
+
+<h2>Delete account</h2>
+<form method="post" action="/settings/delete" class="card danger-zone">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p class="hint">Removes your account, linked accounts and sign-ins. What tobee remembered for you is kept on the server until it is removed there.</p>
+  <label>Type <strong>{{$u.Login}}</strong> to confirm <input name="confirm_login" required></label>
+  <button type="submit" class="danger">Delete my account</button>
+</form>
+{{end}}

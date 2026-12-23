@@ -18,16 +18,18 @@ import (
 const userUsage = `usage: tobee user <command>
 
   list                                      list users
-  create <login> [-name N] [-role owner|member] [-password-stdin]
+  create <login> [-name N] [-password-stdin]
                                             create a user and their memory folder
   passwd <login>                            set a password, read from stdin
   link <login> <connector> <account>        link a Discord ID or email address
+  disable <login> / enable <login>          stop or resume answering a user
   delete <login>                            delete a user (their memory folder is kept)
 
-The running instance picks up changes on the user's next message.`
+Users normally sign up in the web app. This is the backend's way to change
+any user's data (D-063); the running instance picks up changes on the
+user's next message.`
 
-// userCommand is user management from the shell, for bootstrapping the first
-// owner and for when the web app is off (D-056). It acts as the operator.
+// userCommand is backend user management from the shell (D-056, D-063).
 func userCommand(args []string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, userUsage)
@@ -62,22 +64,21 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 			return err
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tLOGIN\tNAME\tROLE\tSTATUS\tTIMEZONE\tVERSION")
+		fmt.Fprintln(tw, "ID\tLOGIN\tNAME\tSTATUS\tTIMEZONE\tVERSION")
 		for _, u := range list {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Login, u.DisplayName, u.Role, u.Status, u.Timezone, u.Version)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", u.ID, u.Login, u.DisplayName, u.Status, u.Timezone, u.Version)
 		}
 		return tw.Flush()
 
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ContinueOnError)
 		name := fs.String("name", "", "display name")
-		role := fs.String("role", store.RoleMember, "owner or member")
 		withPassword := fs.Bool("password-stdin", false, "read a password from stdin")
 		login, err := parseWithLogin(fs, rest)
 		if err != nil {
 			return err
 		}
-		n := users.NewUser{Login: login, DisplayName: *name, Role: *role}
+		n := users.NewUser{Login: login, DisplayName: *name}
 		if *withPassword {
 			if n.Password, err = readLine(stdin); err != nil {
 				return err
@@ -87,7 +88,7 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "created %s (%s, %s)\n", u.ID, u.Login, u.Role)
+		fmt.Fprintf(stdout, "created %s (%s)\n", u.ID, u.Login)
 		return nil
 
 	case "passwd":
@@ -99,7 +100,7 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		if err := svc.SetPassword(ctx, users.Operator, u.ID, pw); err != nil {
+		if err := svc.SetPassword(ctx, u.ID, pw); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "password set for %s\n", u.Login)
@@ -110,11 +111,26 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		in, err := svc.Link(ctx, users.Operator, u.ID, rest[1], rest[2])
+		in, err := svc.Link(ctx, u.ID, rest[1], rest[2])
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "linked %s:%s to %s\n", in.Connector, in.AccountID, u.Login)
+		return nil
+
+	case "disable", "enable":
+		u, err := byLogin(ctx, svc, rest, 1)
+		if err != nil {
+			return err
+		}
+		status := store.StatusActive
+		if cmd == "disable" {
+			status = store.StatusDisabled
+		}
+		if err := svc.SetStatus(ctx, u.ID, status); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s is now %s\n", u.Login, status)
 		return nil
 
 	case "delete":
@@ -122,7 +138,7 @@ func runUser(ctx context.Context, svc *users.Service, args []string, stdin io.Re
 		if err != nil {
 			return err
 		}
-		if err := svc.Delete(ctx, users.Operator, u.ID); err != nil {
+		if err := svc.Delete(ctx, u.ID); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "deleted %s; memory kept in %s\n", u.Login, users.MemoryDir(u.ID))

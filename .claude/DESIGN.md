@@ -480,7 +480,6 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 |---|---|---|---|
 | `id` | text | generated `u-<uuid>` | `IDENTITY_<NAME>` |
 | `display_name` | text | required at creation | connector display name |
-| `role` | text: `owner` / `member` | `member` | implicit operator |
 | `status` | text: `active` / `disabled` | `active` | `DISCORD_ALLOWED_USERS`, `EMAIL_ALLOWED` |
 | `timezone` | IANA zone | instance `TZ` | `TZ` (D-031) |
 | `locale` | BCP 47 | `en-US` | — |
@@ -505,14 +504,14 @@ There are no per-user env vars. Instance env keeps only what belongs to the app:
 
 ### Provisioning (D-056)
 
-`CreateUser(display_name, role)` runs in one transaction: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. Until the settings web app exists, the operator runs these through a `tobee user …` subcommand of the same binary.
+`CreateUser(login, display_name)` runs in one transaction, whether from sign-up or the backend: it inserts the `users` row with defaults and creates `data/memory/users/<id>/` with `.tobee/` and an empty `INDEX.md`. If the folder can't be created, the row is rolled back. Linking an integration is a separate call that adds a `user_integrations` row; a `(connector, account_id)` already linked to someone else is refused. People create themselves through the web app's sign-up; the backend uses the `tobee user …` subcommand. There are no roles: no user can act on another (D-063).
 
 ### What is built (PWS-109)
 
-- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `role`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
-- `internal/users`: `Service` holds the rules (members edit only their own name, zone and locale; owners change roles, status, flags and links; the last active owner stays), `Directory` resolves accounts at ingest and caches settings by version (D-061), and `ImportIdentities` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
-- `tobee user list|create|passwd|link|delete` runs the same `Service` as the operator; it is how the first owner is created.
-- `web/`: the `tobee-web` service (D-062): `/login`, `/users/{id}` (own settings, linked accounts, password), `/users` (owner: list and create), link/unlink and delete forms, `/healthz`.
+- `internal/store`: SQLite at `data/tobee.db` (`DB_PATH`), migrations in `schema_migrations`. Tables built so far: `users` (`id`, `login`, `display_name`, `status`, `timezone`, `locale`, `feature_flags`, `password_hash`, `settings_version`, timestamps; a legacy `role` column is unused, D-063), `user_integrations` (`connector`, `account_id`, no `config` yet), `web_sessions`. The other settings columns above are added when something reads them.
+- `internal/users`: `Service` holds the rules (sign-up, a user's own name, zone and locale, password, unlink and delete; status and links are backend-only), and `Directory` resolves accounts at ingest and caches settings by version (D-061). `server/internal/userimport` turns `IDENTITY_<NAME>` entries into users once, moving `users/<name>/` and the saved session to the user ID.
+- `tobee user list|create|passwd|link|disable|enable|delete` is the backend's way to change any user's data (D-063).
+- `web/`: the `tobee-web` service (D-062): `/signup`, `/login`, `/settings` (own settings, linked accounts with unlink, password change with the current password, delete account), `/healthz`. No page names a user.
 
 ### Settings sync (D-061)
 
@@ -529,7 +528,7 @@ The check runs once per turn in `Runtime.admit`, before the system prompt is bui
 `internal/authz` is the only place that decides whether something may happen. It is called at three points, and nothing skips it:
 
 1. **Admission.** An event resolves to a user (D-051), and that user must be `active` and inside their rate limit. Allowlists stop being per-source code and become rows. An unknown account is dropped before it is queued, and `authz: denied` is logged with `reason=unknown_account`.
-2. **Every tool call**, before it runs: `Authorize(user, tool, args)` checks the server grant (`mcp_servers`, D-020), the area grant (`workspace_areas`), resource ownership (a reminder ID, a memory URI, a parked task, a webhook name must belong to this user), and `shared/` writes (owner only). Destructive calls still go through the D-029 confirmation after this check, and only the asking user's answer resumes them.
+2. **Every tool call**, before it runs: `Authorize(user, tool, args)` checks the server grant (`mcp_servers`, D-020), the area grant (`workspace_areas`), resource ownership (a reminder ID, a memory URI, a parked task, a webhook name must belong to this user), and `shared/` writes (none from users; backend only, D-063). Destructive calls still go through the D-029 confirmation after this check, and only the asking user's answer resumes them.
 3. **Resume.** A parked task resumes only on a message from its own user. A reply key also carries the user ID.
 
 A denial is a **problem reason**, `permission`, recorded on the turn like any other (`AddProblem`, D-033). The tool result the model sees is `error: not permitted: <why>`, so it can pick another way. The line under the reply says so in the first person ("I'm not allowed to post to that channel for you"), and `authz: denied` is logged with `user`, `tool`, `reason`. Feature flags are read through the same layer (`authz.Enabled(user, flag)`), so there is one place to look.

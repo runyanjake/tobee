@@ -1,6 +1,7 @@
-// Package site is the settings web app: sign in, edit your own settings, and,
-// as an owner, create, edit, link and delete users. It is a thin HTTP layer;
-// every rule about who may change what lives in internal/users.
+// Package site is the settings web app: sign up, sign in, and manage your own
+// account. Every user is a silo (D-063): a page only ever acts on the
+// signed-in user, so no URL names one. It is a thin HTTP layer; the rules
+// live in internal/users.
 package site
 
 import (
@@ -16,7 +17,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +38,12 @@ type Config struct {
 	Users *users.Service
 	// SecureCookie marks the login cookie Secure; set it when served over HTTPS.
 	SecureCookie bool
+	// SignupDisabled closes the sign-up page; new users are then created
+	// from the backend only.
+	SignupDisabled bool
+	// SignupCode, when set, must be entered to sign up: a shared invite code
+	// that keeps a public sign-up page from being open to anyone.
+	SignupCode string
 }
 
 // Server serves the web app.
@@ -50,7 +56,7 @@ type Server struct {
 // New parses the templates and builds the routes.
 func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, mux: http.NewServeMux()}
-	for _, page := range []string{"login", "users", "user"} {
+	for _, page := range []string{"login", "signup", "settings"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
@@ -63,15 +69,15 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("GET /login", s.loginPage)
 	s.mux.HandleFunc("POST /login", s.login)
 	s.mux.HandleFunc("POST /logout", s.authed(s.logout))
+	s.mux.HandleFunc("GET /signup", s.signupPage)
+	s.mux.HandleFunc("POST /signup", s.signup)
+	// Every page acts on the signed-in user only, so no URL names a user (D-063).
 	s.mux.HandleFunc("GET /{$}", s.authed(s.home))
-	s.mux.HandleFunc("GET /users", s.authed(s.listUsers))
-	s.mux.HandleFunc("POST /users", s.authed(s.createUser))
-	s.mux.HandleFunc("GET /users/{id}", s.authed(s.showUser))
-	s.mux.HandleFunc("POST /users/{id}", s.authed(s.updateUser))
-	s.mux.HandleFunc("POST /users/{id}/password", s.authed(s.setPassword))
-	s.mux.HandleFunc("POST /users/{id}/delete", s.authed(s.deleteUser))
-	s.mux.HandleFunc("POST /users/{id}/integrations", s.authed(s.link))
-	s.mux.HandleFunc("POST /users/{id}/integrations/{iid}/delete", s.authed(s.unlink))
+	s.mux.HandleFunc("GET /settings", s.authed(s.showSettings))
+	s.mux.HandleFunc("POST /settings", s.authed(s.updateSettings))
+	s.mux.HandleFunc("POST /settings/password", s.authed(s.setPassword))
+	s.mux.HandleFunc("POST /settings/integrations/{iid}/delete", s.authed(s.unlink))
+	s.mux.HandleFunc("POST /settings/delete", s.authed(s.deleteAccount))
 	return s, nil
 }
 
@@ -101,7 +107,7 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 
 // healthz answers once the database is readable: what deploys check.
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.cfg.Users.DB.Admin().CountOwners(r.Context()); err != nil {
+	if err := s.cfg.Users.DB.Ping(r.Context()); err != nil {
 		slog.Error("web: health check failed", "err", err)
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		return
@@ -151,7 +157,7 @@ func (s *Server) authed(h authedHandler) http.HandlerFunc {
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "login", map[string]any{})
+	s.render(w, http.StatusOK, "login", map[string]any{"Signup": !s.cfg.SignupDisabled})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -159,19 +165,65 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	u, err := s.cfg.Users.Authenticate(r.Context(), login, r.PostFormValue("password"))
 	if err != nil {
 		slog.Warn("web: sign-in failed", "login", login)
-		s.render(w, http.StatusUnauthorized, "login", map[string]any{"Error": "Wrong login or password.", "Login": login})
+		s.render(w, http.StatusUnauthorized, "login", map[string]any{
+			"Error": "Wrong login or password.", "Login": login, "Signup": !s.cfg.SignupDisabled})
 		return
 	}
+	s.startSession(w, r, u.ID, "/")
+}
+
+// startSession signs the browser in as userID and redirects to next.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID, next string) {
 	token, csrf := randomToken(), randomToken()
-	sess := store.WebSession{UserID: u.ID, CSRF: csrf, Expires: time.Now().Add(sessionTTL)}
+	sess := store.WebSession{UserID: userID, CSRF: csrf, Expires: time.Now().Add(sessionTTL)}
 	if err := s.cfg.Users.DB.Admin().CreateWebSession(r.Context(), hashToken(token), sess); err != nil {
 		s.fail(w, err)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", Expires: sess.Expires,
 		HttpOnly: true, Secure: s.cfg.SecureCookie, SameSite: http.SameSiteLaxMode})
-	slog.Info("web: signed in", "user", u.ID)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	slog.Info("web: signed in", "user", userID)
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Server) signupPage(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.SignupDisabled {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, http.StatusOK, "signup", map[string]any{"NeedCode": s.cfg.SignupCode != ""})
+}
+
+func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.SignupDisabled {
+		http.NotFound(w, r)
+		return
+	}
+	n := users.NewUser{
+		Login:       r.PostFormValue("login"),
+		DisplayName: r.PostFormValue("display_name"),
+		Password:    r.PostFormValue("password"),
+	}
+	again := func(code int, msg string) {
+		s.render(w, code, "signup", map[string]any{"Error": msg, "NeedCode": s.cfg.SignupCode != "",
+			"Login": n.Login, "DisplayName": n.DisplayName})
+	}
+	if s.cfg.SignupCode != "" &&
+		subtle.ConstantTimeCompare([]byte(r.PostFormValue("code")), []byte(s.cfg.SignupCode)) != 1 {
+		slog.Warn("web: sign-up refused", "reason", "wrong code")
+		again(http.StatusForbidden, "That invite code isn't right.")
+		return
+	}
+	if n.Password != r.PostFormValue("confirm") {
+		again(http.StatusBadRequest, "The passwords don't match.")
+		return
+	}
+	u, err := s.cfg.Users.SignUp(r.Context(), n)
+	if err != nil {
+		again(statusFor(err), userError(err))
+		return
+	}
+	s.startSession(w, r, u.ID, "/settings?ok=welcome")
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, rq request) {
@@ -184,73 +236,26 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, rq request) {
 // --- pages -------------------------------------------------------------------
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request, rq request) {
-	http.Redirect(w, r, "/users/"+rq.me.ID, http.StatusSeeOther)
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
-func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, rq request) {
-	s.usersPage(w, r, rq, http.StatusOK, "", nil)
-}
-
-func (s *Server) usersPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form map[string]string) {
-	if rq.me.Role != store.RoleOwner {
-		s.forbidden(w)
-		return
-	}
-	list, err := s.cfg.Users.DB.Admin().Users(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.render(w, code, "users", map[string]any{"Me": rq.me, "CSRF": rq.csrf, "Users": list, "Error": msg, "Form": form})
-}
-
-func (s *Server) createUser(w http.ResponseWriter, r *http.Request, rq request) {
-	if rq.me.Role != store.RoleOwner {
-		s.forbidden(w)
-		return
-	}
-	n := users.NewUser{
-		Login:       r.PostFormValue("login"),
-		DisplayName: r.PostFormValue("display_name"),
-		Role:        r.PostFormValue("role"),
-		Password:    r.PostFormValue("password"),
-	}
-	u, err := s.cfg.Users.Create(r.Context(), n)
-	if err != nil {
-		form := map[string]string{"login": n.Login, "display_name": n.DisplayName, "role": n.Role}
-		s.usersPage(w, r, rq, statusFor(err), userError(err), form)
-		return
-	}
-	http.Redirect(w, r, "/users/"+u.ID+"?ok=created", http.StatusSeeOther)
-}
-
-func (s *Server) showUser(w http.ResponseWriter, r *http.Request, rq request) {
-	s.userPage(w, r, rq, http.StatusOK, "", nil)
+func (s *Server) showSettings(w http.ResponseWriter, r *http.Request, rq request) {
+	s.settingsPage(w, r, rq, http.StatusOK, "", nil)
 }
 
 // notices are the only success messages a redirect can ask for, so nothing
 // from the query string is echoed into the page.
 var notices = map[string]string{
-	"created":  "User created.",
+	"welcome":  "Welcome to tobee. Your account is ready.",
 	"saved":    "Settings saved. tobee uses them from your next message.",
-	"password": "Password changed. Other browsers were signed out.",
-	"linked":   "Account linked.",
 	"unlinked": "Account unlinked.",
 }
 
-// userPage shows one user. form, when set, is a rejected edit to show again.
-func (s *Server) userPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form *store.User) {
-	id := r.PathValue("id")
-	if rq.me.Role != store.RoleOwner && rq.me.ID != id {
-		s.forbidden(w)
-		return
-	}
-	h := s.cfg.Users.DB.For(id)
+// settingsPage shows the signed-in user's own settings. form, when set, is a
+// rejected edit to show again.
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request, code int, msg string, form *store.Settings) {
+	h := s.cfg.Users.DB.For(rq.me.ID)
 	u, err := h.Get(r.Context())
-	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -260,105 +265,72 @@ func (s *Server) userPage(w http.ResponseWriter, r *http.Request, rq request, co
 		s.fail(w, err)
 		return
 	}
-	shown := u
 	if form != nil {
-		shown = *form
-		shown.Version = u.Version
+		u.Settings = *form
 	}
-	s.render(w, code, "user", map[string]any{
-		"Me": rq.me, "CSRF": rq.csrf, "User": shown, "Links": links,
-		"IsOwner": rq.me.Role == store.RoleOwner, "IsSelf": rq.me.ID == id,
+	s.render(w, code, "settings", map[string]any{
+		"Me": rq.me, "CSRF": rq.csrf, "User": u, "Links": links,
 		"Error": msg, "Notice": notices[r.URL.Query().Get("ok")],
 	})
 }
 
-func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, rq request) {
-	id := r.PathValue("id")
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq request) {
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	set := store.Settings{
-		DisplayName:  r.PostFormValue("display_name"),
-		Role:         r.PostFormValue("role"),
-		Status:       r.PostFormValue("status"),
-		Timezone:     strings.TrimSpace(r.PostFormValue("timezone")),
-		Locale:       strings.TrimSpace(r.PostFormValue("locale")),
-		FeatureFlags: parseFlags(r.PostFormValue("feature_flags")),
+		DisplayName: r.PostFormValue("display_name"),
+		Timezone:    r.PostFormValue("timezone"),
+		Locale:      r.PostFormValue("locale"),
 	}
-	_, err := s.cfg.Users.Update(r.Context(), rq.me, id, version, set)
+	_, err := s.cfg.Users.Update(r.Context(), rq.me.ID, version, set)
 	switch {
 	case err == nil:
-		http.Redirect(w, r, "/users/"+id+"?ok=saved", http.StatusSeeOther)
+		http.Redirect(w, r, "/settings?ok=saved", http.StatusSeeOther)
 	case errors.Is(err, store.ErrStale):
-		s.userPage(w, r, rq, http.StatusConflict,
-			"These settings were changed somewhere else after you opened this page. This is the current version; make your change again.", nil)
+		s.settingsPage(w, r, rq, http.StatusConflict,
+			"Your settings were changed somewhere else after you opened this page. This is the current version; make your change again.", nil)
 	default:
-		form := store.User{ID: id, Settings: set}
-		if cur, gerr := s.cfg.Users.DB.For(id).Get(r.Context()); gerr == nil {
-			form.Login = cur.Login
-			if rq.me.Role != store.RoleOwner {
-				form.Role, form.Status, form.FeatureFlags = cur.Role, cur.Status, cur.FeatureFlags
-			}
-		}
-		s.userPage(w, r, rq, statusFor(err), userError(err), &form)
+		s.settingsPage(w, r, rq, statusFor(err), userError(err), &set)
 	}
 }
 
 func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, rq request) {
-	id := r.PathValue("id")
+	if !s.cfg.Users.VerifyPassword(r.Context(), rq.me.Login, r.PostFormValue("current")) {
+		s.settingsPage(w, r, rq, http.StatusBadRequest, "Your current password isn't right.", nil)
+		return
+	}
 	if r.PostFormValue("password") != r.PostFormValue("confirm") {
-		s.userPage(w, r, rq, http.StatusBadRequest, "The passwords don't match.", nil)
+		s.settingsPage(w, r, rq, http.StatusBadRequest, "The new passwords don't match.", nil)
 		return
 	}
-	if err := s.cfg.Users.SetPassword(r.Context(), rq.me, id, r.PostFormValue("password")); err != nil {
-		s.userPage(w, r, rq, statusFor(err), userError(err), nil)
+	if err := s.cfg.Users.SetPassword(r.Context(), rq.me.ID, r.PostFormValue("password")); err != nil {
+		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
 		return
 	}
-	if id == rq.me.ID {
-		// Changing your password signs out every browser, this one included.
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/users/"+id+"?ok=password", http.StatusSeeOther)
-}
-
-func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, rq request) {
-	id := r.PathValue("id")
-	if r.PostFormValue("confirm_login") == "" {
-		s.userPage(w, r, rq, http.StatusBadRequest, "Type the login to confirm deleting this user.", nil)
-		return
-	}
-	u, err := s.cfg.Users.DB.Admin().User(r.Context(), id)
-	if err == nil && !strings.EqualFold(strings.TrimSpace(r.PostFormValue("confirm_login")), u.Login) {
-		s.userPage(w, r, rq, http.StatusBadRequest, "The login you typed doesn't match this user.", nil)
-		return
-	}
-	if err == nil {
-		err = s.cfg.Users.Delete(r.Context(), rq.me, id)
-	}
-	if err != nil {
-		s.userPage(w, r, rq, statusFor(err), userError(err), nil)
-		return
-	}
-	http.Redirect(w, r, "/users", http.StatusSeeOther)
-}
-
-func (s *Server) link(w http.ResponseWriter, r *http.Request, rq request) {
-	id := r.PathValue("id")
-	_, err := s.cfg.Users.Link(r.Context(), rq.me, id, r.PostFormValue("connector"), r.PostFormValue("account"))
-	if err != nil {
-		s.userPage(w, r, rq, statusFor(err), userError(err), nil)
-		return
-	}
-	http.Redirect(w, r, "/users/"+id+"?ok=linked", http.StatusSeeOther)
+	// A new password signs out every browser, this one included.
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (s *Server) unlink(w http.ResponseWriter, r *http.Request, rq request) {
-	id := r.PathValue("id")
 	iid, _ := strconv.ParseInt(r.PathValue("iid"), 10, 64)
-	if err := s.cfg.Users.Unlink(r.Context(), rq.me, id, iid); err != nil {
-		s.userPage(w, r, rq, statusFor(err), userError(err), nil)
+	if err := s.cfg.Users.Unlink(r.Context(), rq.me.ID, iid); err != nil {
+		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
 		return
 	}
-	http.Redirect(w, r, "/users/"+id+"?ok=unlinked", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?ok=unlinked", http.StatusSeeOther)
+}
+
+func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, rq request) {
+	if !strings.EqualFold(strings.TrimSpace(r.PostFormValue("confirm_login")), rq.me.Login) {
+		s.settingsPage(w, r, rq, http.StatusBadRequest, "Type your login to confirm deleting your account.", nil)
+		return
+	}
+	if err := s.cfg.Users.Delete(r.Context(), rq.me.ID); err != nil {
+		s.settingsPage(w, r, rq, statusFor(err), userError(err), nil)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.cfg.SecureCookie, SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // --- helpers -----------------------------------------------------------------
@@ -371,10 +343,6 @@ func (s *Server) render(w http.ResponseWriter, code int, page string, data map[s
 	}
 }
 
-func (s *Server) forbidden(w http.ResponseWriter) {
-	http.Error(w, "You don't have access to that page.", http.StatusForbidden)
-}
-
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	slog.Error("web: request failed", "err", err)
 	http.Error(w, "Something went wrong on our side.", http.StatusInternalServerError)
@@ -384,8 +352,6 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 // errors from users.Service are already written for people.
 func userError(err error) string {
 	switch {
-	case errors.Is(err, users.ErrForbidden):
-		return "You're not allowed to do that."
 	case errors.Is(err, store.ErrConflict):
 		return "That login or account is already in use."
 	case errors.Is(err, store.ErrNotFound):
@@ -400,8 +366,6 @@ func userError(err error) string {
 
 func statusFor(err error) int {
 	switch {
-	case errors.Is(err, users.ErrForbidden):
-		return http.StatusForbidden
 	case errors.Is(err, store.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrStale):
@@ -410,26 +374,7 @@ func statusFor(err error) int {
 	return http.StatusBadRequest
 }
 
-// parseFlags reads enabled flag names separated by commas or whitespace.
-func parseFlags(s string) map[string]bool {
-	out := map[string]bool{}
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
-		out[strings.ToLower(f)] = true
-	}
-	return out
-}
-
 var funcs = template.FuncMap{
-	"flags": func(m map[string]bool) string {
-		var on []string
-		for k, v := range m {
-			if v {
-				on = append(on, k)
-			}
-		}
-		slices.Sort(on)
-		return strings.Join(on, ", ")
-	},
 	"date": func(t time.Time) string { return t.Format("2 Jan 2006") },
 }
 

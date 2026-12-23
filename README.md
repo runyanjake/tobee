@@ -169,12 +169,13 @@ Jenkins (`server/Jenkinsfile`, set as the agent job's Script Path) runs the same
 
 ### Users and the settings web app
 
-Users, their linked Discord/email accounts and their settings (display name, time zone, locale, role, status, feature flags) live in `data/tobee.db`. The settings web app in `web/` is its own service: people sign in there to change their settings, and owners create, edit, link and delete users. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
+Users, their linked Discord/email accounts and their settings (display name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
 
 ```bash
-# First owner, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
-docker compose -f server/docker-compose.ollama.yml exec -T tobee sh -c "echo 'a long password' | ./tobee user create jake -role owner -password-stdin"
-docker compose -f server/docker-compose.ollama.yml exec tobee ./tobee user link jake discord 264301820258680834
+# Backend user management, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
+docker exec tobee-tobee-1 ./tobee user list
+docker exec tobee-tobee-1 ./tobee user link jake discord 264301820258680834   # until users can link their own (PWS-111)
+docker exec tobee-tobee-1 ./tobee user disable jake                           # or enable, passwd, delete
 
 # Web app: dev (with the agent) and prod (its own compose project)
 (cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080

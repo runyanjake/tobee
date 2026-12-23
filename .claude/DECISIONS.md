@@ -7,7 +7,7 @@ Every design decision currently in force, numbered in the order it was made. Cod
 - Rejected designs are in [DESIGN.md](DESIGN.md#rejected-alternatives). History is in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 - The list was renumbered on 2026-12-20 to close gaps left by retired decisions. Commit messages from before that use the old numbers; the [old ID index](#old-id-index) maps them.
 
-The next free ID is **D-063**.
+The next free ID is **D-064**.
 
 ## Foundations
 
@@ -279,7 +279,7 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** a new dependency, and backups need the database file too.
 
 ### D-053 One permission layer
-*Accepted, not built.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, owner-only `shared/` writes), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
+*Accepted, not built.* `internal/authz` is checked at admission (active user, rate limit), before every tool call (grants, ownership of the thing touched, no user writes to `shared/`; only the backend changes it, D-063), and on resume (only the asked user's answer counts). A denial is a `permission` problem: logged as `authz: denied`, returned to the model, and shown under the reply. Feature flags are read through it too.
 **Why:** ownership checks were missing or scattered, and a prompt is never a guard.
 **Cost:** every tool needs an ownership rule, and one without a rule is denied.
 
@@ -324,9 +324,14 @@ Accepted 2026-12-20 (PWS-108). The target design is in [DESIGN.md](DESIGN.md#mul
 **Cost:** one indexed read per turn, and a settings change applies from the next message, not mid-turn.
 
 ### D-062 The web app is its own service
-*In force.* The repository has three areas: `server/` (the agent and the infrastructure it runs on: containers, LLM sidecar, data volume), `web/` (the settings web app, binary `tobee-web`) and the root `internal/` (only code both use). Each service has its own Dockerfile, compose project (pinned name) and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. Sign-in is a login and password (PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Only an owner links connector accounts.
+*In force.* The repository has three areas: `server/` (the agent and the infrastructure it runs on: containers, LLM sidecar, data volume), `web/` (the settings web app, binary `tobee-web`) and the root `internal/` (only code both use). Each service has its own Dockerfile, compose project (pinned name) and Jenkins pipeline. It shares only `data/tobee.db` and the memory root with the agent, and talks to it through D-061, never directly. Server-rendered `html/template` pages, no JavaScript. People sign themselves up (`/signup`, closable with `WEB_SIGNUP=false`, gated by `WEB_SIGNUP_CODE`). Sign-in is a login and password (PBKDF2-SHA256), a random cookie token stored hashed, and a per-session CSRF token on every form. Connector accounts are linked from the backend until linking is verified (PWS-111).
 **Why:** the web app deploys, restarts and fails independently of the agent, and keeping it server-rendered adds no frontend toolchain.
-**Cost:** two processes on one SQLite file (WAL, one host), and a self-service account link needs verification before members can do it themselves.
+**Cost:** two processes on one SQLite file (WAL, one host), and linking a Discord or email account needs the backend until it can be verified.
+
+### D-063 Users are independent silos
+*In force.* Every user signs up and uses tobee on their own. There are no roles, no admin or owner users, and no user acts on another: the web app only ever acts on the signed-in user, and no URL names a user. Changes to anyone else's data (disabling a user, linking an account, fixing a record) are made from the backend: the `tobee user` command, a future backend-only admin API, or direct database access. `users.role` is no longer read or written and is dropped in a later release (D-059). This replaces the owner/member roles of the first PWS-109 build, and D-053's owner-only `shared/` writes become backend-only.
+**Why:** users are not managed by other users; one admin user would be the one account whose compromise reaches everyone.
+**Cost:** operator work needs shell or database access to the host, and unverified account linking can't be offered to users yet.
 
 ## Old ID index
 
