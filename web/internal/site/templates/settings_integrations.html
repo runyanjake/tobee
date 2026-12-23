@@ -1,0 +1,39 @@
+{{define "content"}}
+{{template "subnav" .}}
+<h1>{{.Title}}</h1>
+
+<h2>Linked accounts</h2>
+<p class="hint">tobee knows it's you when you write from one of these accounts.</p>
+<table>
+  <thead><tr><th>Connector</th><th>Account</th><th>Linked</th><th></th></tr></thead>
+  <tbody>
+  {{range .Links}}
+    <tr>
+      <td>{{.Connector}}</td><td>{{.AccountID}}</td>
+      <td>{{date .CreatedAt}}{{if .VerifiedAt.IsZero}} <span class="hint">(by the operator)</span>{{end}}</td>
+      <td>
+        <form method="post" action="/settings/integrations/{{.ID}}/delete" class="inline">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button type="submit" class="link danger">Unlink</button>
+        </form>
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4">No accounts linked yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+
+<form method="post" action="/settings/link" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .LinkCode}}
+    <p>Your link code: <strong class="code">{{.LinkCode}}</strong></p>
+    <p class="hint">Send it to tobee from the account you want to link within {{.LinkMinutes}} minutes: as a direct message on Discord, or in an email from that address. Don't post it in a shared channel. The code works once.</p>
+  {{else if .PendingUntil}}
+    <p class="hint">A link code is waiting until {{clock .PendingUntil}}. Get a new code if you no longer have it; the old one stops working.</p>
+  {{else}}
+    <p class="hint">To link a Discord or email account, get a code here and send it to tobee from that account.</p>
+  {{end}}
+  <button type="submit">{{if or .LinkCode .PendingUntil}}Get a new code{{else}}Link an account{{end}}</button>
+</form>
+{{end}}

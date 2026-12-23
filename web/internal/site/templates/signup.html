@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1>Create your account</h1>
+<h1>{{.Title}}</h1>
 <form method="post" action="/signup" class="card narrow">
   <label>First name <input name="first_name" value="{{.FirstName}}" autocomplete="given-name" required maxlength="64" autofocus></label>
   <label>Last name <input name="last_name" value="{{.LastName}}" autocomplete="family-name" maxlength="64"></label>

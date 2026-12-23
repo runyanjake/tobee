@@ -7,7 +7,9 @@ header { display: flex; align-items: center; justify-content: space-between; pad
 nav { display: flex; gap: 1rem; align-items: center; }
 nav a { color: var(--fg); }
 main { max-width: 52rem; margin: 0 auto; padding: 1.5rem; }
-h1 small { color: var(--muted); font-weight: 400; font-size: .6em; margin-left: .5rem; }
+.subnav { gap: 0; border-bottom: 1px solid var(--line); margin-bottom: 1rem; flex-wrap: wrap; }
+.subnav a { padding: .4rem .75rem; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subnav a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 h2 { margin-top: 2rem; font-size: 1.1rem; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; display: grid; gap: .75rem; }
 .card.narrow { max-width: 22rem; }
