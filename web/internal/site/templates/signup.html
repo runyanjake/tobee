@@ -1,11 +1,13 @@
 {{define "content"}}
 <h1>Create your account</h1>
 <form method="post" action="/signup" class="card narrow">
-  <label>Login <input name="login" value="{{.Login}}" autocomplete="username" required pattern="[a-z0-9][a-z0-9._\-]{0,31}" autofocus></label>
-  <label>Display name <input name="display_name" value="{{.DisplayName}}" maxlength="64"></label>
+  <label>First name <input name="first_name" value="{{.FirstName}}" autocomplete="given-name" required maxlength="64" autofocus></label>
+  <label>Last name <input name="last_name" value="{{.LastName}}" autocomplete="family-name" maxlength="64"></label>
+  <label>Email <input type="email" name="email" value="{{.Email}}" autocomplete="email" required maxlength="254"></label>
   <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
   <label>Confirm password <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
   {{if .NeedCode}}<label>Invite code <input name="code" required autocomplete="off"></label>{{end}}
+  <p class="hint">You sign in with your email. Time zone and everything else can be set in settings afterwards.</p>
   <button type="submit">Sign up</button>
   <p class="hint">Already have an account? <a href="/login">Sign in</a>.</p>
 </form>

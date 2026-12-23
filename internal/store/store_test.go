@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -19,12 +20,12 @@ func open(t *testing.T) *DB {
 }
 
 func settings(name string) Settings {
-	return Settings{DisplayName: name, Timezone: "UTC", Locale: "en-US"}
+	return Settings{FirstName: name, Timezone: "UTC", Locale: "en-US"}
 }
 
-func mustCreate(t *testing.T, db *DB, login string) User {
+func mustCreate(t *testing.T, db *DB, email string) User {
 	t.Helper()
-	u, err := db.Admin().CreateUser(context.Background(), login, settings(login), nil)
+	u, err := db.Admin().CreateUser(context.Background(), email, settings(email), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,14 +38,14 @@ func TestOpenTwiceKeepsData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := db.Admin().CreateUser(context.Background(), "jake", settings("Jake"), nil)
+	u, _ := db.Admin().CreateUser(context.Background(), "Jake@Example.com", settings("Jake"), nil)
 	db.Close()
 	db, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if got, err := db.Admin().User(context.Background(), u.ID); err != nil || got.Login != "jake" {
+	if got, err := db.Admin().User(context.Background(), u.ID); err != nil || got.Email != "jake@example.com" {
 		t.Fatalf("User() = %+v, %v", got, err)
 	}
 }
@@ -68,10 +69,10 @@ func TestCreateUserRollsBackWhenProvisioningFails(t *testing.T) {
 	}
 }
 
-func TestLoginIsUnique(t *testing.T) {
+func TestEmailIsUnique(t *testing.T) {
 	db := open(t)
-	mustCreate(t, db, "jake")
-	if _, err := db.Admin().CreateUser(context.Background(), "JAKE", settings("Other"), nil); !errors.Is(err, ErrConflict) {
+	mustCreate(t, db, "jake@example.com")
+	if _, err := db.Admin().CreateUser(context.Background(), " JAKE@example.com", settings("Other"), nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
 }
@@ -222,5 +223,60 @@ func TestSetStatusBumpsVersionAndSignsOut(t *testing.T) {
 	}
 	if _, err := db.Admin().WebSession(ctx, "tok"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("disabled user still signed in")
+	}
+}
+
+func TestNamesMigrationKeepsExistingDisplayNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tobee.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		migrations[0],
+		`INSERT INTO schema_migrations VALUES (1, 0)`,
+		`INSERT INTO users (id, login, display_name, timezone, created_at, updated_at) VALUES ('u-1', 'jake', 'Jake R', 'UTC', 0, 0)`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.Admin().User(context.Background(), "u-1")
+	if err != nil || u.FirstName != "Jake R" || u.LastName != "" || u.Email != "jake" {
+		t.Fatalf("migrated user = %+v, %v", u, err)
+	}
+}
+
+func TestNamesAndEmailAreStored(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	u := mustCreate(t, db, "jake@example.com")
+	mustCreate(t, db, "taken@example.com")
+	set := u.Settings
+	set.FirstName, set.LastName = "Jake", "Runyan"
+	got, err := db.For(u.ID).UpdateSettings(ctx, u.Version, set)
+	if err != nil || got.Name() != "Jake Runyan" {
+		t.Fatalf("UpdateSettings() = %+v, %v", got, err)
+	}
+	var display string
+	db.sql.QueryRow(`SELECT display_name FROM users WHERE id = ?`, u.ID).Scan(&display)
+	if display != "Jake Runyan" {
+		t.Fatalf("display_name = %q; older builds still read it", display)
+	}
+	if err := db.For(u.ID).SetEmail(ctx, "Taken@example.com"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("taken email: err = %v", err)
+	}
+	if err := db.For(u.ID).SetEmail(ctx, " New@Example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Admin().UserByEmail(ctx, "new@example.com"); err != nil || got.ID != u.ID {
+		t.Fatalf("UserByEmail() = %+v, %v", got, err)
 	}
 }

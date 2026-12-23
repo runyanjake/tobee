@@ -148,12 +148,12 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	login := r.PostFormValue("login")
-	u, err := s.cfg.Users.Authenticate(r.Context(), login, r.PostFormValue("password"))
+	email := r.PostFormValue("email")
+	u, err := s.cfg.Users.Authenticate(r.Context(), email, r.PostFormValue("password"))
 	if err != nil {
-		slog.Warn("web: sign-in failed", "login", login)
+		slog.Warn("web: sign-in failed")
 		s.render(w, http.StatusUnauthorized, "login", map[string]any{
-			"Error": "Wrong login or password.", "Login": login, "Signup": !s.cfg.SignupDisabled})
+			"Error": "Wrong email or password.", "Email": email, "Signup": !s.cfg.SignupDisabled})
 		return
 	}
 	s.startSession(w, r, u.ID, "/")
@@ -186,13 +186,14 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := users.NewUser{
-		Login:       r.PostFormValue("login"),
-		DisplayName: r.PostFormValue("display_name"),
-		Password:    r.PostFormValue("password"),
+		Email:     r.PostFormValue("email"),
+		FirstName: r.PostFormValue("first_name"),
+		LastName:  r.PostFormValue("last_name"),
+		Password:  r.PostFormValue("password"),
 	}
 	again := func(code int, msg string) {
 		s.render(w, code, "signup", map[string]any{"Error": msg, "NeedCode": s.cfg.SignupCode != "",
-			"Login": n.Login, "DisplayName": n.DisplayName})
+			"Email": n.Email, "FirstName": n.FirstName, "LastName": n.LastName})
 	}
 	if s.cfg.SignupCode != "" &&
 		subtle.ConstantTimeCompare([]byte(r.PostFormValue("code")), []byte(s.cfg.SignupCode)) != 1 {
@@ -259,9 +260,10 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq request) {
 	version, _ := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	set := store.Settings{
-		DisplayName: r.PostFormValue("display_name"),
-		Timezone:    r.PostFormValue("timezone"),
-		Locale:      r.PostFormValue("locale"),
+		FirstName: r.PostFormValue("first_name"),
+		LastName:  r.PostFormValue("last_name"),
+		Timezone:  r.PostFormValue("timezone"),
+		Locale:    r.PostFormValue("locale"),
 	}
 	_, err := s.cfg.Users.Update(r.Context(), rq.me.ID, version, set)
 	switch {
@@ -276,7 +278,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request, rq reque
 }
 
 func (s *Server) setPassword(w http.ResponseWriter, r *http.Request, rq request) {
-	if !s.cfg.Users.VerifyPassword(r.Context(), rq.me.Login, r.PostFormValue("current")) {
+	if !s.cfg.Users.VerifyPassword(r.Context(), rq.me.Email, r.PostFormValue("current")) {
 		s.settingsPage(w, r, rq, http.StatusBadRequest, "Your current password isn't right.", nil)
 		return
 	}
@@ -302,8 +304,8 @@ func (s *Server) unlink(w http.ResponseWriter, r *http.Request, rq request) {
 }
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, rq request) {
-	if !strings.EqualFold(strings.TrimSpace(r.PostFormValue("confirm_login")), rq.me.Login) {
-		s.settingsPage(w, r, rq, http.StatusBadRequest, "Type your login to confirm deleting your account.", nil)
+	if store.NormalizeEmail(r.PostFormValue("confirm_email")) != rq.me.Email {
+		s.settingsPage(w, r, rq, http.StatusBadRequest, "Type your email to confirm deleting your account.", nil)
 		return
 	}
 	if err := s.cfg.Users.Delete(r.Context(), rq.me.ID); err != nil {
@@ -331,7 +333,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 func userError(err error) string {
 	switch {
 	case errors.Is(err, store.ErrConflict):
-		return "That login or account is already in use."
+		return "That email address or account is already in use."
 	case errors.Is(err, store.ErrNotFound):
 		return "That no longer exists."
 	}

@@ -51,7 +51,7 @@ func CheckPassword(hash, password string) bool {
 	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
 }
 
-func (s *Service) VerifyPassword(ctx context.Context, login, password string) bool {
-	_, err := s.Authenticate(ctx, login, password)
+func (s *Service) VerifyPassword(ctx context.Context, email, password string) bool {
+	_, err := s.Authenticate(ctx, email, password)
 	return err == nil
 }

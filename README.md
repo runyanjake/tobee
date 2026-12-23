@@ -169,7 +169,7 @@ Jenkins (`server/Jenkinsfile`, set as the agent job's Script Path) runs the same
 
 ### Users and the settings web app
 
-Users, their linked Discord/email accounts and their settings (display name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
+Users, their linked Discord/email accounts and their settings (first and last name, time zone, locale, status, feature flags) live in `data/tobee.db`. Every user is independent: people sign up with their email in the settings web app (`web/`, its own service) and manage only their own account. There are no admin users; anything that changes another user's data (disabling someone, linking a Discord account) is done from the backend with `tobee user`. The agent reads a user's settings version on every message and reloads them when it changed, so edits apply from the next message without a restart.
 
 ```bash
 # Backend user management, from the agent's container (or `go run ./cmd/tobee user …` locally, from server/)
