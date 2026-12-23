@@ -31,6 +31,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-12-22 | PWS-109 | Repository split into `server/` (the agent and its infrastructure: code, prompts, Dockerfile, compose files, Jenkinsfile, env examples), `web/` (the settings app) and the root `internal/` (code both use). Compose projects are pinned to `tobee` / `tobee-web`; the agent pipeline removes containers left by pre-move deploys. The `IDENTITY_` import moved to `server/internal/userimport` so the shared user package no longer pulls in sessions. Migrations claim their version first, so the two services can boot together (D-062). |
 | 2026-12-23 | PWS-109 | Users became independent silos (D-063): self sign-up in the web app (`WEB_SIGNUP`, `WEB_SIGNUP_CODE`), one `/settings` page acting only on the signed-in user, password change needing the current password, self-delete. Roles, owners and the users list are gone; status, links and other users' data are changed from the backend (`tobee user … disable|enable|link`). Migrations run under `BEGIN IMMEDIATE` with a retry, after the agent's CI hit `SQLITE_BUSY` when two processes opened a new database at once. |
 | 2026-12-23 | PWS-114 | Sign-in by email and password (D-064). Usernames and display names are gone from the web app: sign-up asks for first and last name, email and password; settings edit first and last name. Migration 2 adds `first_name` / `last_name`; the email reuses `users.login`. `tobee user email` gives an older user an email. |
+| 2026-12-23 | PWS-113 | Sign-in rate limit in `tobee-web`: 5 free attempts per email and 20 per client IP, then a delay doubling from 1s to 15m, forgotten after an hour idle. A throttled attempt gets the wrong-password answer without the password being checked and logs `authz: denied reason=rate_limited`. `WEB_TRUST_PROXY=true` (set in `web/Jenkinsfile`) takes the IP from the last `X-Forwarded-For` entry Traefik appends. |
 
 ## Major Refactors & Migrations
 
@@ -118,7 +119,7 @@ The decision list was renumbered on 2026-12-20. [DECISIONS.md](DECISIONS.md#old-
 - **Accounts are linked from the backend.** Nothing verifies that a Discord ID or address belongs to the person claiming it, so users can't link their own yet (PWS-111, D-063).
 - **Reminders are still keyed by connector account and formatted in `TZ`.** D-055 reaches `<context>` only; the job store moves with D-051/D-052.
 - **Parked questions from before the identity import** carry the old `person:<name>` key and can only be resumed by an explicit reply or in the same channel; they expire within 24h.
-- **The web app has no sign-in rate limit.** Failed sign-ins are logged (`web: sign-in failed`) but not throttled; put it behind a proxy that limits, or add it with D-053's rate limiting.
+- **Sign-in throttling is in memory.** Counts reset when `tobee-web` restarts and aren't shared between replicas; with one instance that's acceptable. Anyone can lock a known email out for up to 15 minutes at a time by failing its sign-in.
 
 ## Technical Debt
 

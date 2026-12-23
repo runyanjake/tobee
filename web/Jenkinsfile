@@ -9,6 +9,7 @@ pipeline {
     TZ = 'America/Los_Angeles'
     WEB_URL = 'https://tobee.whitney.rip'
     WEB_SECURE_COOKIE = 'true'
+    WEB_TRUST_PROXY = 'true'
     WEB_SIGNUP = 'true'
     LOG_LEVEL = 'info'
   }
@@ -46,6 +47,7 @@ pipeline {
           cat > web/.env.web <<EOF
 WEB_ADDR=:8080
 WEB_SECURE_COOKIE=${WEB_SECURE_COOKIE}
+WEB_TRUST_PROXY=${WEB_TRUST_PROXY}
 WEB_SIGNUP=${WEB_SIGNUP}
 WEB_SIGNUP_CODE=${WEB_SIGNUP_CODE:-}
 DATA_DIR=data

@@ -37,16 +37,19 @@ type Config struct {
 	SignupDisabled bool
 
 	SignupCode string
+
+	TrustProxy bool
 }
 
 type Server struct {
-	cfg   Config
-	pages map[string]*template.Template
-	mux   *http.ServeMux
+	cfg      Config
+	pages    map[string]*template.Template
+	mux      *http.ServeMux
+	throttle *throttle
 }
 
 func New(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, mux: http.NewServeMux(), throttle: newThrottle()}
 	for _, page := range []string{"login", "signup", "settings"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -149,13 +152,25 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	email := r.PostFormValue("email")
-	u, err := s.cfg.Users.Authenticate(r.Context(), email, r.PostFormValue("password"))
-	if err != nil {
-		slog.Warn("web: sign-in failed")
+	login, ip := store.NormalizeEmail(email), clientIP(r, s.cfg.TrustProxy)
+	refuse := func() {
 		s.render(w, http.StatusUnauthorized, "login", map[string]any{
 			"Error": "Wrong email or password.", "Email": email, "Signup": !s.cfg.SignupDisabled})
+	}
+	// A throttled attempt gets the same answer as a wrong password and its
+	// password is never checked, so the limit can't be used as an oracle.
+	if by := s.throttle.attempt(login, ip); by != "" {
+		slog.Warn("authz: denied", "reason", "rate_limited", "by", by, "ip", ip)
+		refuse()
 		return
 	}
+	u, err := s.cfg.Users.Authenticate(r.Context(), email, r.PostFormValue("password"))
+	if err != nil {
+		slog.Warn("web: sign-in failed", "ip", ip)
+		refuse()
+		return
+	}
+	s.throttle.succeeded(login, ip)
 	s.startSession(w, r, u.ID, "/")
 }
 
