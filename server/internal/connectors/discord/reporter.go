@@ -26,6 +26,7 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	r.b.statsMu.RUnlock()
 
 	connected := !connect.IsZero()
+	idle := r.b.idle.Load()
 
 	inbound := 0
 	channels := map[string]int{}
@@ -50,7 +51,7 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	}
 
 	var full strings.Builder
-	fmt.Fprintf(&full, "Doing: %s\n", discordDoingLine(connected, connect, lastRx))
+	fmt.Fprintf(&full, "Doing: %s\n", discordDoingLine(idle, connected, connect, lastRx))
 	if inbound == 0 {
 		full.WriteString("Done: no inbound messages in window\n")
 	} else {
@@ -60,6 +61,8 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 
 	var summary string
 	switch {
+	case idle:
+		summary = "I'm idle on Discord because no one has it turned on"
 	case !connected:
 		summary = "I'm not connected to Discord right now"
 	case inbound == 0:
@@ -70,7 +73,10 @@ func (r discReporter) Render(_ context.Context, since time.Time) (string, string
 	return full.String(), summary
 }
 
-func discordDoingLine(connected bool, connect time.Time, lastRx time.Time) string {
+func discordDoingLine(idle, connected bool, connect time.Time, lastRx time.Time) string {
+	if idle {
+		return "idle (no users have Discord enabled)"
+	}
 	if !connected {
 		return "offline"
 	}

@@ -123,7 +123,12 @@ func main() {
 	instructions := func(name string) string { return readServerPrompt(promptsDir, name) }
 
 	if token := os.Getenv("DISCORD_TOKEN"); token != "" {
-		bot, err := discord.New(discord.Config{Token: token})
+		bot, err := discord.New(discord.Config{
+			Token:  token,
+			Wanted: db.Admin().DiscordWanted,
+			Poll:   mustDuration("DISCORD_POLL_INTERVAL", 10*time.Second),
+			Users:  directory,
+		})
 		if err != nil {
 			fatal("discord: init failed", err)
 		}

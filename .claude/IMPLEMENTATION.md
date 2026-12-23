@@ -37,6 +37,7 @@ Built from `git log` (2026-03-05 → 2026-09-28) and the former `.claude/DECISIO
 | 2026-12-23 | PWS-116 | Features and per-user Discord channels, data layer only. Migration 5 adds `user_features` (existing users get `discord` on, `email` off) and `user_discord_channels`. `users.Features` is the feature registry (`FeatureByKey`, `Enabled`, which falls back to the registry default); `CreateUser` seeds one row per feature. `users.Service` validates `SetFeature` and `Add`/`RemoveDiscordChannel`; each write bumps `settings_version`. `store.User.FeatureFlags` is gone and `users.feature_flags` is no longer read. `Admin.DiscordWanted` backs the gateway provisioning gate (PWS-120). |
 | 2026-12-23 | PWS-118 | Admission precheck (D-053 in part): `internal/authz` `Checker.Admit`, called by `ingest.Engine` before enqueue, drops unknown accounts, disabled users, a disabled feature (scheduler events included) and Discord server messages outside the sender's channels, logging one `authz: denied` per drop. `event.Event.Rooms` carries a server message's channel and thread parent. `DISCORD_CHANNEL_ID` is removed; channels are per user (D-058). |
 | 2026-12-23 | PWS-119 | Features page toggles (`POST /settings/features/{key}`) and the Discord section of Integrations: install link from `DISCORD_APPLICATION_ID` (new tobee-web env var, passed through by `web/Jenkinsfile`), the three setup steps, an "off" notice, and per-user channel add/remove (`POST /settings/integrations/discord/channels[/{cid}/delete]`). |
+| 2026-12-23 | PWS-120 | Discord provisioning gate: the gateway opens only while `Admin.DiscordWanted` holds, rechecked every `DISCORD_POLL_INTERVAL`, without returning from `Run`; `Send`/`Edit`/`React` fail while idle and the Reporter shows `idle`. `discord_send_message` is limited to the caller's own channels with the feature on. The Jenkins smoke test accepts `discord: idle`. |
 
 ## Major Refactors & Migrations
 
@@ -109,7 +110,8 @@ The decision list was renumbered on 2026-12-20. [DECISIONS.md](DECISIONS.md#old-
   - Multi-chunk replies return only the last chunk's ID. Plan-message edits assume the announcement fits in one chunk.
   - Requires the privileged Message Content intent.
   - Answers to `user_ask` must be addressed (reply, mention, or name) like any message.
-  - A bad token no longer exits the process; the source retries with backoff. CI checks `discord: connected`.
+  - A bad token no longer exits the process; the source retries with backoff. CI checks `discord: connected` or `discord: idle (no users have Discord enabled)`; the CI DB has no users, so CI normally sees idle and never exercises the token.
+  - The gateway opens up to one `DISCORD_POLL_INTERVAL` (10s) after a user turns Discord on or gets a link code. An outbound send queued in that window (or after everyone turns Discord off) fails with the idle error.
 - **Email specifics:** HTML-only mail is skipped. Attachments are ignored. Subjects for reply threading are cached in memory, so replies after a restart use a generic subject.
 - **External stdio servers** run inside the runtime image, which has no Node or Python.
 - **External server tool lists** refresh on `list_changed`, but a server that drops is not reconnected until restart.
@@ -149,7 +151,7 @@ Tests cover:
 - `internal/identity` and `internal/session`: account linking; history bounds, idle archive, transcripts
 - `internal/telemetry`: categories, correlation, content limits
 - `internal/connectors/email`: body parsing, threading headers, outbound allowlist
-- `internal/connectors/discord`: every addressing rule that needs no gateway lookup, role-ping matching, DM scoping
+- `internal/connectors/discord`: every addressing rule that needs no gateway lookup, role-ping matching, DM scoping, the provisioning gate against a fake gateway, idle sends, `send_message` permissions
 - `internal/scheduler`: local wall-clock formatting of fire times
 - `internal/servers/{memory,status,system}`: memory path confinement and archiving, lessons pinning per user with caps, status rendering, pinned prompt resources
 - `internal/agent` reflection: lessons drawn from recorded failures, clean sessions skipped, empty and unreadable answers dropped, disabled is safe
