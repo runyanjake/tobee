@@ -70,9 +70,11 @@ func (s *site) newBrowser() *browser {
 	return &browser{s: s, c: &http.Client{Jar: jar}}
 }
 
-func (s *site) signIn(name string) *browser {
+func (s *site) signIn(name string) *browser { return s.signInWith(name, "correct horse") }
+
+func (s *site) signInWith(name, password string) *browser {
 	b := s.newBrowser()
-	code, body := b.post("/login", url.Values{"email": {email(name)}, "password": {"correct horse"}})
+	code, body := b.post("/login", url.Values{"email": {email(name)}, "password": {password}})
 	if code != http.StatusOK || !strings.Contains(body, "Sign out") {
 		s.t.Fatalf("sign-in as %s: %d\n%s", name, code, body)
 	}
@@ -204,11 +206,13 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 			t.Fatalf("%s: %d", path, code)
 		}
 	}
-	_, body := b.get("/settings")
-	if strings.Contains(body, "other") || strings.Contains(body, ">2<") {
-		t.Fatalf("settings page shows another user:\n%s", body)
+	for _, path := range []string{"/settings/user", "/settings/integrations"} {
+		if _, body := b.get(path); strings.Contains(body, "other") || strings.Contains(body, ">2<") {
+			t.Fatalf("%s shows another user:\n%s", path, body)
+		}
 	}
-	code, body := b.post("/settings", url.Values{
+	b.get("/settings/user")
+	code, body := b.post("/settings/user", url.Values{
 		"version": {"1"}, "first_name": {"Jake"}, "last_name": {"R"}, "timezone": {"Asia/Tokyo"}, "locale": {"en-GB"},
 	})
 	if code != http.StatusOK || !strings.Contains(body, "Settings saved") {
@@ -222,12 +226,12 @@ func TestSettingsAreOwnOnly(t *testing.T) {
 		t.Fatalf("other user changed: %+v", o)
 	}
 
-	code, body = b.post("/settings", url.Values{"version": {"1"}, "first_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}})
+	code, body = b.post("/settings/user", url.Values{"version": {"1"}, "first_name": {"Stale"}, "timezone": {"UTC"}, "locale": {"en-US"}})
 	if code != http.StatusConflict || !strings.Contains(body, "changed somewhere else") {
 		t.Fatalf("stale save: %d\n%s", code, body)
 	}
 
-	code, body = b.post("/settings", url.Values{"version": {"2"}, "first_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}})
+	code, body = b.post("/settings/user", url.Values{"version": {"2"}, "first_name": {"Typed"}, "timezone": {"Mars/Base"}, "locale": {"en-US"}})
 	if code != http.StatusBadRequest || !strings.Contains(body, "Unknown time zone") || !strings.Contains(body, `value="Typed"`) {
 		t.Fatalf("bad zone: %d\n%s", code, body)
 	}
@@ -242,7 +246,7 @@ func TestPostsNeedTheCSRFToken(t *testing.T) {
 	s := newSite(t)
 	s.user("jake")
 	b := s.signIn("jake")
-	code, _ := b.post("/settings", url.Values{"csrf": {"forged"}, "version": {"1"}, "first_name": {"x"}})
+	code, _ := b.post("/settings/user", url.Values{"csrf": {"forged"}, "version": {"1"}, "first_name": {"x"}})
 	if code != http.StatusForbidden {
 		t.Fatalf("forged csrf: %d", code)
 	}
@@ -299,7 +303,7 @@ func TestStartLinkShowsACodeOnce(t *testing.T) {
 	s := newSite(t)
 	me := s.user("jake")
 	b := s.signIn("jake")
-	if _, body := b.get("/settings"); !strings.Contains(body, "Link an account") {
+	if _, body := b.get("/settings/integrations"); !strings.Contains(body, "Link an account") {
 		t.Fatalf("no link form:\n%s", body)
 	}
 	if code, _ := b.post("/settings/link", url.Values{"csrf": {"wrong"}}); code != http.StatusForbidden {
@@ -310,19 +314,148 @@ func TestStartLinkShowsACodeOnce(t *testing.T) {
 	if code != http.StatusOK || linkCode == "" {
 		t.Fatalf("start link: %d\n%s", code, body)
 	}
-	_, body = b.get("/settings")
+	_, body = b.get("/settings/integrations")
 	if strings.Contains(body, linkCode) || !strings.Contains(body, "A link code is waiting until") {
 		t.Fatalf("reload should show only that a code is pending:\n%s", body)
 	}
 	if _, err := s.svc.ConfirmLink(context.Background(), "discord", "77", linkCode); err != nil {
 		t.Fatal(err)
 	}
-	_, body = b.get("/settings")
+	_, body = b.get("/settings/integrations")
 	if !strings.Contains(body, "<td>77</td>") || strings.Contains(body, "by the operator") || strings.Contains(body, "waiting until") {
 		t.Fatalf("linked account not shown as verified:\n%s", body)
 	}
 	s.svc.Link(context.Background(), me.ID, "email", "jake@example.com")
-	if _, body = b.get("/settings"); !strings.Contains(body, "by the operator") {
+	if _, body = b.get("/settings/integrations"); !strings.Contains(body, "by the operator") {
 		t.Fatalf("backend link not marked:\n%s", body)
+	}
+}
+
+func titleOf(body string) string {
+	m := regexp.MustCompile(`<title>([^<]*)</title>`).FindStringSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func TestPagesHaveTheirTitleAndNoNameHeading(t *testing.T) {
+	s := newSite(t)
+	s.user("jake")
+	anon := s.newBrowser()
+	for path, title := range map[string]string{"/login": "Sign in", "/signup": "Create your account"} {
+		code, body := anon.get(path)
+		if code != http.StatusOK || titleOf(body) != title+" · tobee" || !strings.Contains(body, "<h1>"+title+"</h1>") {
+			t.Fatalf("%s: %d %q\n%s", path, code, titleOf(body), body)
+		}
+	}
+
+	b := s.signIn("jake")
+	pages := []struct{ path, title string }{
+		{"/settings/user", "User Settings"},
+		{"/settings", "Settings"},
+		{"/settings/integrations", "Integrations"},
+		{"/settings/features", "Features"},
+	}
+	for _, p := range pages {
+		code, body := b.get(p.path)
+		if code != http.StatusOK || titleOf(body) != p.title+" · tobee" {
+			t.Fatalf("%s: %d %q", p.path, code, titleOf(body))
+		}
+		if strings.Count(body, "<h1>") != 1 || !strings.Contains(body, "<h1>"+p.title+"</h1>") {
+			t.Fatalf("%s: h1 isn't the title:\n%s", p.path, body)
+		}
+		if strings.Contains(body, "<h1>jake") || strings.Contains(body, "<small>") {
+			t.Fatalf("%s: names the user in a heading:\n%s", p.path, body)
+		}
+		for _, q := range pages {
+			link := `href="` + q.path + `"`
+			current := link + ` aria-current="page"`
+			if !strings.Contains(body, link) || strings.Contains(body, current) != (q == p) {
+				t.Fatalf("%s: sub-nav entry for %s wrong:\n%s", p.path, q.path, body)
+			}
+		}
+	}
+	if _, body := b.get("/settings"); !strings.Contains(body, "No settings here yet.") {
+		t.Fatalf("general settings empty state missing:\n%s", body)
+	}
+	if _, body := b.get("/settings/features"); !strings.Contains(body, "No features yet.") {
+		t.Fatalf("features placeholder missing:\n%s", body)
+	}
+	if _, body := b.get("/settings/user"); !strings.Contains(body, `action="/settings/user"`) ||
+		!strings.Contains(body, `action="/settings/password"`) || !strings.Contains(body, `action="/settings/delete"`) {
+		t.Fatalf("user settings forms:\n%s", body)
+	}
+}
+
+// noFollow returns where a request redirects to, without following it.
+func (b *browser) noFollow(method, path string, form url.Values) (int, string) {
+	c := *b.c
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var body io.Reader
+	if form != nil {
+		form.Set("csrf", b.csrf)
+		body = strings.NewReader(form.Encode())
+	}
+	req, _ := http.NewRequest(method, b.s.srv.URL+path, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		b.s.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+func TestRedirectsLandOnTheirPage(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.newBrowser()
+	if code, loc := b.noFollow(http.MethodPost, "/login", url.Values{"email": {email("jake")}, "password": {"correct horse"}}); code != http.StatusSeeOther || loc != "/settings/user" {
+		t.Fatalf("after sign-in: %d %q", code, loc)
+	}
+	b.get("/settings/user")
+	if code, loc := b.noFollow(http.MethodGet, "/", nil); code != http.StatusSeeOther || loc != "/settings/user" {
+		t.Fatalf("home: %d %q", code, loc)
+	}
+	if code, loc := b.noFollow(http.MethodPost, "/settings/user", url.Values{"version": {"1"}, "first_name": {"Jake"}, "timezone": {"UTC"}, "locale": {"en-US"}}); code != http.StatusSeeOther || loc != "/settings/user?ok=saved" {
+		t.Fatalf("save: %d %q", code, loc)
+	}
+	if _, body := b.get("/settings/user?ok=saved"); !strings.Contains(body, "Settings saved") {
+		t.Fatal("saved notice not shown on user settings")
+	}
+
+	s.svc.Link(context.Background(), me.ID, "discord", "77")
+	links, _ := s.svc.DB.For(me.ID).Integrations(context.Background())
+	if code, loc := b.noFollow(http.MethodPost, "/settings/integrations/"+strconv.FormatInt(links[0].ID, 10)+"/delete", url.Values{}); code != http.StatusSeeOther || loc != "/settings/integrations?ok=unlinked" {
+		t.Fatalf("unlink: %d %q", code, loc)
+	}
+	if _, body := b.get("/settings/integrations?ok=unlinked"); !strings.Contains(body, "Account unlinked") {
+		t.Fatal("unlinked notice not shown on integrations")
+	}
+	if code, body := b.post("/settings/link", url.Values{}); code != http.StatusOK || titleOf(body) != "Integrations · tobee" || linkCodeRe.FindString(body) == "" {
+		t.Fatalf("link code page: %d %q", code, titleOf(body))
+	}
+
+	if code, loc := b.noFollow(http.MethodPost, "/settings/password", url.Values{"current": {"correct horse"}, "password": {"a new password"}, "confirm": {"a new password"}}); code != http.StatusSeeOther || loc != "/settings/user" {
+		t.Fatalf("password: %d %q", code, loc)
+	}
+
+	b = s.signInWith("jake", "a new password")
+	if code, loc := b.noFollow(http.MethodPost, "/settings/delete", url.Values{"confirm_email": {email("jake")}}); code != http.StatusSeeOther || loc != "/settings/user" {
+		t.Fatalf("delete: %d %q", code, loc)
+	}
+}
+
+func TestSignUpLandsOnUserSettings(t *testing.T) {
+	s := newSite(t)
+	b := s.newBrowser()
+	b.get("/signup")
+	code, loc := b.noFollow(http.MethodPost, "/signup", url.Values{"email": {email("jake")}, "first_name": {"Jake"},
+		"password": {"correct horse"}, "confirm": {"correct horse"}})
+	if code != http.StatusSeeOther || loc != "/settings/user?ok=welcome" {
+		t.Fatalf("after sign-up: %d %q", code, loc)
 	}
 }

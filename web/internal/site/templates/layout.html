@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tobee</title>
+<title>{{.Title}} · tobee</title>
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
   <a class="brand" href="/">tobee</a>
   {{with .Me}}
   <nav>
-    <a href="/settings">Settings</a>
+    <a href="/settings/user">Settings</a>
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <button type="submit" class="link">Sign out ({{.Email}})</button>
@@ -26,3 +26,12 @@
 </main>
 </body>
 </html>{{end}}
+
+{{define "subnav"}}
+<nav class="subnav" aria-label="Settings">
+  <a href="/settings/user"{{if eq .Page "settings_user"}} aria-current="page"{{end}}>User Settings</a>
+  <a href="/settings"{{if eq .Page "settings_general"}} aria-current="page"{{end}}>Settings</a>
+  <a href="/settings/integrations"{{if eq .Page "settings_integrations"}} aria-current="page"{{end}}>Integrations</a>
+  <a href="/settings/features"{{if eq .Page "settings_features"}} aria-current="page"{{end}}>Features</a>
+</nav>
+{{end}}

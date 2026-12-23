@@ -1,9 +1,10 @@
 {{define "content"}}
+{{template "subnav" .}}
+<h1>{{.Title}}</h1>
 {{$u := .User}}
-<h1>{{$u.Name}} <small>{{$u.Email}}</small></h1>
 
-<h2>Settings</h2>
-<form method="post" action="/settings" class="card">
+<h2>Profile</h2>
+<form method="post" action="/settings/user" class="card">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="version" value="{{$u.Version}}">
   <label>First name <input name="first_name" value="{{$u.FirstName}}" autocomplete="given-name" required maxlength="64"></label>
@@ -17,41 +18,6 @@
   <label>Locale <input name="locale" value="{{$u.Locale}}" required></label>
   <p class="hint">tobee picks up changes from your next message.</p>
   <button type="submit">Save settings</button>
-</form>
-
-<h2>Linked accounts</h2>
-<p class="hint">tobee knows it's you when you write from one of these accounts.</p>
-<table>
-  <thead><tr><th>Connector</th><th>Account</th><th>Linked</th><th></th></tr></thead>
-  <tbody>
-  {{range .Links}}
-    <tr>
-      <td>{{.Connector}}</td><td>{{.AccountID}}</td>
-      <td>{{date .CreatedAt}}{{if .VerifiedAt.IsZero}} <span class="hint">(by the operator)</span>{{end}}</td>
-      <td>
-        <form method="post" action="/settings/integrations/{{.ID}}/delete" class="inline">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <button type="submit" class="link danger">Unlink</button>
-        </form>
-      </td>
-    </tr>
-  {{else}}
-    <tr><td colspan="4">No accounts linked yet.</td></tr>
-  {{end}}
-  </tbody>
-</table>
-
-<form method="post" action="/settings/link" class="card">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  {{if .LinkCode}}
-    <p>Your link code: <strong class="code">{{.LinkCode}}</strong></p>
-    <p class="hint">Send it to tobee from the account you want to link within {{.LinkMinutes}} minutes: as a direct message on Discord, or in an email from that address. Don't post it in a shared channel. The code works once.</p>
-  {{else if .PendingUntil}}
-    <p class="hint">A link code is waiting until {{clock .PendingUntil}}. Get a new code if you no longer have it; the old one stops working.</p>
-  {{else}}
-    <p class="hint">To link a Discord or email account, get a code here and send it to tobee from that account.</p>
-  {{end}}
-  <button type="submit">{{if or .LinkCode .PendingUntil}}Get a new code{{else}}Link an account{{end}}</button>
 </form>
 
 <h2>Password</h2>
