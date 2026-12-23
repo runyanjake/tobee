@@ -219,6 +219,17 @@ EOF
             [ "$(date +%s)" -ge "$deadline" ] && { echo "timed out waiting for tobee boot log" >&2; echo "$logs" | tail -50 >&2; exit 1; }
             sleep 2
           done
+          # The agent and the web app must share one data directory: users and
+          # settings reach the agent only through it.
+          mount() { docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' "$1"; }
+          agent_data="$(mount "$tcid")"
+          web="$(docker ps -q --filter label=com.docker.compose.project=tobee-web --filter label=com.docker.compose.service=tobee-web)"
+          if [ -n "$web" ]; then
+            web_data="$(mount "$web")"
+            [ "$agent_data" = "$web_data" ] \
+              || { echo "data mismatch: agent uses $agent_data, web uses $web_data" >&2; exit 1; }
+            echo "data shared with the web app: $agent_data"
+          fi
           echo "smoke test passed"
         '''
       }

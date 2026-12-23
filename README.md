@@ -179,10 +179,10 @@ docker compose -f server/docker-compose.ollama.yml exec tobee ./tobee user link 
 # Web app: dev (with the agent) and prod (its own compose project)
 (cd server && docker compose up --build)                    # dev, with the agent: http://localhost:8080
 cp web/.env.example web/.env.web
-docker compose -f web/docker-compose.yml up -d --build     # 127.0.0.1:${WEB_PORT:-8080}; put HTTPS in front
+docker compose -f web/docker-compose.yml up -d --build     # https://tobee.whitney.rip via Traefik (needs the `traefik` network)
 ```
 
-Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential and publishes on host port 8085 by default.
+Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential. The app is served at https://tobee.whitney.rip by the host's Traefik: the container joins the external `traefik` network and carries the router labels, and publishes no host port.
 
 ### Common operations
 

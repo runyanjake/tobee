@@ -1,7 +1,7 @@
-// Package server is the settings web app: sign in, edit your own settings, and,
+// Package site is the settings web app: sign in, edit your own settings, and,
 // as an owner, create, edit, link and delete users. It is a thin HTTP layer;
 // every rule about who may change what lives in internal/users.
-package server
+package site
 
 import (
 	"context"
