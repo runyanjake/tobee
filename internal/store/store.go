@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // pure Go: the Alpine image needs no cgo
 )
@@ -36,13 +38,13 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("store: mkdir: %w", err)
 	}
 	dsn := "file:" + path +
-		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+		"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
 	}
 	d := &DB{sql: db}
-	if err := d.migrate(context.Background()); err != nil {
+	if err := d.migrateWithRetry(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -91,34 +93,67 @@ var migrations = []string{
 	);`,
 }
 
+// migrateWithRetry retries a migration that found the file busy. Opening a
+// connection switches a new file to WAL, and SQLite answers a second process
+// doing the same at that moment with SQLITE_BUSY without calling the busy
+// handler, so busy_timeout alone doesn't cover two services booting at once.
+func (d *DB) migrateWithRetry(ctx context.Context) error {
+	deadline := time.Now().Add(15 * time.Second)
+	wait := 10 * time.Millisecond
+	for {
+		err := d.migrate(ctx)
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(wait)
+		wait = min(wait*2, 500*time.Millisecond)
+	}
+}
+
+func isBusy(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "SQLITE_BUSY")
+}
+
+// migrate applies pending migrations. The agent and the web app open the
+// same file and may boot together, so everything runs in one BEGIN IMMEDIATE
+// transaction on one connection: it takes the write lock before reading the
+// schema version, so a second process waits for it (busy_timeout) and then
+// finds the work done. A deferred transaction would read first and fail with
+// SQLITE_BUSY on upgrading to a write, which SQLite never retries.
 func (d *DB) migrate(ctx context.Context) error {
-	if _, err := d.sql.ExecContext(ctx,
+	conn, err := d.sql.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store: migrate: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("store: migrate: lock: %w", err)
+	}
+	if err := applyPending(ctx, conn); err != nil {
+		conn.ExecContext(context.Background(), `ROLLBACK`)
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		conn.ExecContext(context.Background(), `ROLLBACK`)
+		return fmt.Errorf("store: migrate: commit: %w", err)
+	}
+	return nil
+}
+
+func applyPending(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return fmt.Errorf("store: migrations table: %w", err)
 	}
 	var applied int
-	if err := d.sql.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&applied); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&applied); err != nil {
 		return fmt.Errorf("store: read schema version: %w", err)
 	}
 	for v := applied + 1; v <= len(migrations); v++ {
-		// The agent and the web app open the same file and may boot together.
-		// Claiming the version is the transaction's first statement, so it
-		// takes the write lock before anything else: a second process waits
-		// (busy_timeout), then finds the version taken and skips it.
-		var taken bool
-		err := d.tx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now())
-			if uniqueErr(err) == ErrConflict {
-				taken = true
-				return err // roll back: nothing else ran
-			}
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, migrations[v-1])
-			return err
-		})
-		if err != nil && !taken {
+		if _, err := conn.ExecContext(ctx, migrations[v-1]); err != nil {
+			return fmt.Errorf("store: migration %d: %w", v, err)
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, now()); err != nil {
 			return fmt.Errorf("store: migration %d: %w", v, err)
 		}
 	}
