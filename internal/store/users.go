@@ -74,10 +74,10 @@ func NormalizeAccount(connector, account string) (string, string) {
 	return strings.ToLower(strings.TrimSpace(connector)), strings.ToLower(strings.TrimSpace(account))
 }
 
+func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
 // Cross-user access for the backend only. Never hand it to tools or web handlers.
 type Admin struct{ db *sql.DB }
-
-func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
 func (a *Admin) CreateUser(ctx context.Context, email string, s Settings, provision func(id string) error) (User, error) {
 	id := NewUserID()

@@ -30,10 +30,25 @@ type NewUser struct {
 	Password  string
 }
 
+const (
+	maxEmailLen = 254
+	maxNameLen  = 64
+)
+
+var errBadEmail = errors.New("enter a valid email address")
+
+// Accepts only a bare address (no display name) with a dotted domain.
 func validEmail(email string) error {
-	a, err := mail.ParseAddress(email)
-	if err != nil || a.Address != email || a.Name != "" || len(email) > 254 || !strings.Contains(email[strings.LastIndex(email, "@")+1:], ".") {
-		return fmt.Errorf("enter a valid email address")
+	if len(email) > maxEmailLen {
+		return errBadEmail
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || addr.Name != "" {
+		return errBadEmail
+	}
+	domain := email[strings.LastIndex(email, "@")+1:]
+	if !strings.Contains(domain, ".") {
+		return errBadEmail
 	}
 	return nil
 }
@@ -205,11 +220,11 @@ func (s *Service) defaultTimezone() string {
 }
 
 func validate(set store.Settings) error {
-	if set.FirstName == "" || len(set.FirstName) > 64 {
-		return fmt.Errorf("first name must be 1-64 characters")
+	if set.FirstName == "" || len(set.FirstName) > maxNameLen {
+		return fmt.Errorf("first name must be 1-%d characters", maxNameLen)
 	}
-	if len(set.LastName) > 64 {
-		return fmt.Errorf("last name must be at most 64 characters")
+	if len(set.LastName) > maxNameLen {
+		return fmt.Errorf("last name must be at most %d characters", maxNameLen)
 	}
 	if _, err := time.LoadLocation(set.Timezone); err != nil || set.Timezone == "" {
 		return fmt.Errorf("unknown time zone %q", set.Timezone)
