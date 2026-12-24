@@ -400,7 +400,6 @@ func TestDiscordInstallSteps(t *testing.T) {
 	}
 }
 
-// Deploy independence: the page renders while the agent is down, failing or slow.
 func TestIntegrationsRendersWhenBackendFails(t *testing.T) {
 	release := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -74,8 +74,7 @@ func (c *Client) DiscordInstall(ctx context.Context) (Install, error) {
 	}
 }
 
-// The shared request is detached from the first caller's cancellation so one
-// closed page load doesn't fail the others waiting on it.
+// Detached from the first caller's cancellation so one closed page load doesn't fail the others waiting on it.
 func (c *Client) run(ctx context.Context, cl *call) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer cancel()

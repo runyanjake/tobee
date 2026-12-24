@@ -378,8 +378,7 @@ func featureRows(u store.User) []featureRow {
 
 const discordFeature = "discord"
 
-// Any error, including the backend being down, renders the "ask the operator" fallback;
-// the client has already logged it.
+// Any error renders the "ask the operator" fallback; the client has already logged it.
 func (s *Server) installURL(ctx context.Context) string {
 	in, err := s.cfg.Backend.DiscordInstall(ctx)
 	if err != nil {
