@@ -10,8 +10,7 @@ pipeline {
 
     DISCORD_WEBHOOK = credentials('discord-pws-builds-channel-webhook')
 
-    DISCORD_CHANNEL_ID = '1479309607724650649'
-    TZ                 = 'America/Los_Angeles'
+    TZ = 'America/Los_Angeles'
   }
 
   options {
@@ -70,7 +69,6 @@ LLM_BASE_URL=${LLM_BASE_URL}
 LLM_MODEL=${LLM_MODEL}
 OLLAMA_KEEP_ALIVE=24h
 DISCORD_TOKEN=${DISCORD_TOKEN}
-DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID}
 TZ=${TZ}
 DATA_DIR=data
 PROMPTS_DIR=prompts
