@@ -48,9 +48,18 @@ services:
         condition: service_healthy
       ollama-pull:
         condition: service_completed_successfully
+    networks:
+      default:
+      tobee-internal:
+        aliases:
+          - tobee-api
     volumes:
       - /pwspool/software/tobee:/app/data
     restart: unless-stopped
 
 volumes:
   ollama-models:
+
+networks:
+  tobee-internal:
+    external: true

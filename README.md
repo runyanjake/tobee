@@ -199,6 +199,18 @@ One-time operator setup for other people's servers, in the Discord Developer Por
 
 Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential. The app is served at https://tobee.whitney.rip by the host's Traefik: the container joins the external `traefik` network and carries the router labels, and publishes no host port.
 
+#### The internal network
+
+The web app reaches the agent's API (`API_ADDR`, `:8081`) at `http://tobee-api:8081` over **`tobee-internal`**, a Docker bridge network created with `--internal` (no egress, no host ports). Prod compose files declare it `external: true`, and **both** Jenkins jobs create it if it is missing right before `compose up`, so either job can deploy first; no `compose down` removes it. To deploy by hand, create it once:
+
+```bash
+docker network inspect tobee-internal >/dev/null 2>&1 || docker network create --driver bridge --internal tobee-internal
+docker network inspect tobee-internal --format '{{range .Containers}}{{.Name}} {{end}}'   # tobee-tobee-1 and tobee-web-tobee-web-1
+docker exec tobee-web-tobee-web-1 wget -qO- -T 3 http://tobee-api:8081/healthz          # {"status":"ok"}
+```
+
+The agent keeps `default` (ollama) or `ai` (llamacpp) for its LLM, Discord and mail traffic. The web job's API check only warns, because the agent may be down or not deployed yet. Dev (`server/docker-compose.yml`) defines the same network locally.
+
 ### Common operations
 
 ```bash

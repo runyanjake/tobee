@@ -125,7 +125,14 @@ EOF
 
     stage('Build & Deploy') {
       steps {
-        sh 'docker compose -f "$COMPOSE_FILE" up -d --build'
+        sh '''
+          set -eu
+          # External and shared by both jobs; the last inspect covers losing a concurrent create.
+          docker network inspect tobee-internal >/dev/null 2>&1 \
+            || docker network create --driver bridge --internal tobee-internal \
+            || docker network inspect tobee-internal >/dev/null
+          docker compose -f "$COMPOSE_FILE" up -d --build
+        '''
       }
     }
 

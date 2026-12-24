@@ -70,7 +70,14 @@ EOF
 
     stage('Build & Deploy') {
       steps {
-        sh 'docker compose -f "$COMPOSE_FILE" up -d --build'
+        sh '''
+          set -eu
+          # External and shared by both jobs; the last inspect covers losing a concurrent create.
+          docker network inspect tobee-internal >/dev/null 2>&1 \
+            || docker network create --driver bridge --internal tobee-internal \
+            || docker network inspect tobee-internal >/dev/null
+          docker compose -f "$COMPOSE_FILE" up -d --build
+        '''
       }
     }
 
@@ -104,6 +111,12 @@ EOF
             echo "data shared with the agent: $web_data"
           else
             echo "agent not running; web data: $web_data"
+          fi
+          # Only a warning: the agent is its own Jenkins job and may be down or not deployed yet.
+          if api="$(docker exec "$cid" wget -qO- -T 3 http://tobee-api:8081/healthz 2>&1)"; then
+            echo "backend API reachable on tobee-internal: $api"
+          else
+            echo "WARNING: backend API http://tobee-api:8081/healthz not reachable from tobee-web: $api" >&2
           fi
           # Only a warning: the first deploy can come up before DNS or the certificate.
           if command -v curl >/dev/null && curl -sf -m 10 "$WEB_URL/healthz" >/dev/null; then

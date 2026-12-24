@@ -11,6 +11,11 @@ services:
       - ./data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      default:
+      tobee-internal:
+        aliases:
+          - tobee-api
     restart: unless-stopped
 
   tobee-web:
@@ -22,6 +27,13 @@ services:
       - WEB_ADDR=:8080
     ports:
       - "127.0.0.1:8080:8080"
+    networks:
+      - default
+      - tobee-internal
     volumes:
       - ./data:/app/data
     restart: unless-stopped
+
+networks:
+  tobee-internal:
+    internal: true
