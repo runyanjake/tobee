@@ -5,6 +5,7 @@ pipeline {
     LLM_BACKEND = 'llamacpp'
 
     DISCORD_TOKEN = credentials('tobee-discord-token')
+    DISCORD_APPLICATION_ID = credentials('tobee-discord-application-id')
 
     LOG_LEVEL = credentials('tobee-log-level')
 
@@ -69,6 +70,8 @@ LLM_BASE_URL=${LLM_BASE_URL}
 LLM_MODEL=${LLM_MODEL}
 OLLAMA_KEEP_ALIVE=24h
 DISCORD_TOKEN=${DISCORD_TOKEN}
+DISCORD_APPLICATION_ID=${DISCORD_APPLICATION_ID}
+API_ADDR=:8081
 TZ=${TZ}
 DATA_DIR=data
 PROMPTS_DIR=prompts

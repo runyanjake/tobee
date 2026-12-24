@@ -105,7 +105,9 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `server/.env.example` has 
 | `IDENTITY_<NAME>` | no | — | Legacy. Each entry, e.g. `discord:2643…,email:me@example.com`, is imported once at boot as a user (memory folder and session included); remove it afterwards and manage users in the web app. |
 | `AGENT_REFLECT` | no | `true` | When a conversation with failures ends, draw up to 3 lessons from it into `memory://user/.tobee/lessons.md`, which is pinned into every prompt. One extra model call per such conversation. |
 | `SESSION_IDLE_TIMEOUT` | no | `10m` | Inactivity before a conversation is saved to memory and a new one starts. |
+| `API_ADDR` | no | `:8081` | Listen address of the backend HTTP API the web app calls (`GET /healthz`, `GET /v1/discord/install`). Set it empty to run no API server. Never published as a host port. |
 | `DISCORD_TOKEN` | one connector | — | Enables the Discord connector. |
+| `DISCORD_APPLICATION_ID` | no | — | The bot's public application ID. The API builds the install link from it; empty or not a 17–20 digit ID makes `/v1/discord/install` return `404 discord_not_configured`. Works while the gateway is idle. |
 | `DISCORD_ALLOWED_USERS` | no | *(all)* | Comma-separated user IDs to accept. |
 | `DISCORD_POLL_INTERVAL` | no | `10s` | How often to recheck whether anyone wants the gateway. It stays closed until an active user has the Discord feature on with a linked account or a pending link code, and closes again when none does. |
 | `EMAIL_IMAP_ADDR` | one connector | — | Enables the email connector (`host:993` for TLS). |
@@ -121,7 +123,7 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `server/.env.example` has 
 | `LOG_CONTENT_LIMIT` | no | `4000` | Max bytes of content per log field; `0` = unlimited. |
 | `OLLAMA_KEEP_ALIVE` | no | `5m` (Ollama) | Prod compose only. How long the model stays in VRAM. |
 
-Prod secrets in Jenkins: `tobee-discord-token`, `tobee-log-level`, `discord-pws-builds-channel-webhook`.
+Prod secrets in Jenkins: `tobee-discord-token`, `tobee-discord-application-id`, `tobee-log-level`, `discord-pws-builds-channel-webhook`. All are Secret text credentials, and the agent job fails to start until each exists.
 
 ## Operational Runbook
 
@@ -193,7 +195,7 @@ One-time operator setup for other people's servers, in the Discord Developer Por
 
 1. Turn on **Public Bot** (Bot page), so people other than the owner can install it.
 2. Keep the **Message Content** privileged intent on. Bots in fewer than 100 servers need no verification for it.
-3. Copy the **Application ID** (General Information) into `DISCORD_APPLICATION_ID` for tobee-web (`web/.env.web`, or the web Jenkins job's environment) and redeploy the web app.
+3. Copy the **Application ID** (General Information) into a Jenkins credential **`tobee-discord-application-id`** (Secret text) and redeploy the agent. `server/Jenkinsfile` writes it to the agent's `DISCORD_APPLICATION_ID`, and the backend serves the install link at `GET /v1/discord/install`. Until the web app reads the link from the backend, also set `DISCORD_APPLICATION_ID` for tobee-web (`web/.env.web`, or the web Jenkins job's environment) and redeploy it.
 
 Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential. The app is served at https://tobee.whitney.rip by the host's Traefik: the container joins the external `traefik` network and carries the router labels, and publishes no host port.
 

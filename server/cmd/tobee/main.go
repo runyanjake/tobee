@@ -21,6 +21,7 @@ import (
 	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/abilities"
 	"github.com/runyanjake/tobee/server/internal/agent"
+	"github.com/runyanjake/tobee/server/internal/api"
 	"github.com/runyanjake/tobee/server/internal/connectors/discord"
 	"github.com/runyanjake/tobee/server/internal/connectors/email"
 	"github.com/runyanjake/tobee/server/internal/delivery"
@@ -244,6 +245,7 @@ func main() {
 		TurnBudget: mustDuration("AGENT_TURN_BUDGET", 2*time.Minute),
 	}).WithSessions(sessions).WithUsers(directory)
 
+	apiServer := startAPI(ctx)
 	engine.Start(ctx)
 	runtime.Start(ctx)
 	go sessions.Run(ctx, 30*time.Second)
@@ -257,7 +259,28 @@ func main() {
 	slog.Info("shutting down...")
 	cancel()
 	engine.Wait()
+	if apiServer != nil {
+		apiServer.Wait()
+	}
 	host.Close()
+}
+
+// An explicitly empty API_ADDR disables the server; unset means the default.
+func startAPI(ctx context.Context) *api.Server {
+	addr, set := os.LookupEnv("API_ADDR")
+	if !set {
+		addr = ":8081"
+	}
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		slog.Info("api: disabled (API_ADDR is empty)")
+		return nil
+	}
+	s := api.New(api.Config{Addr: addr, DiscordApplicationID: os.Getenv("DISCORD_APPLICATION_ID")})
+	if err := s.Start(ctx); err != nil {
+		fatal("api: start failed", err)
+	}
+	return s
 }
 
 func newModel(name string) llm.Model {

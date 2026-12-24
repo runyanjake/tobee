@@ -95,7 +95,7 @@ flowchart LR
 7. Connect external servers from `MCP_SERVER_*`. A failure is logged and skipped. Register a `ResourceSource` for each server with subscriptions.
 8. Load the system prompt fragments and state templates. If any are missing, log `prompts: MISSING` at ERROR and keep running.
 9. Build the strategy named by `AGENT_STRATEGY` and the runtime.
-10. Start the engine and the runtime. Log `tobee is running`. A source that fails to start is retried in the background; CI also waits for `discord: connected` or, with no users wanting Discord, `discord: idle (no users have Discord enabled)`.
+10. Start the backend API on `API_ADDR` (skipped when empty; a failed bind exits), then the engine and the runtime. Log `tobee is running`. A source that fails to start is retried in the background; CI also waits for `discord: connected` or, with no users wanting Discord, `discord: idle (no users have Discord enabled)`.
 
 ## Ingest and Tasks
 
@@ -431,6 +431,21 @@ data/
 - **No approval gate.** The model writes what it judges useful.
 - **Tool results are data, not instructions.** This is prompt guidance only (`04-safety.md`). No code-level framing is applied to tool results.
 - **Curating `INDEX.md`** is expected to be a human task. Nothing enforces this. `lessons.md` is the same: plain text, editable, and deletable if a lesson is wrong (D-034).
+
+## Backend API (D-066)
+
+`server/internal/api`, started from `main.go` on the agent's ctx. It is how the web app asks the agent for stateful operations; it never touches the Discord gateway, so it answers while the bot is idle.
+
+| Route | Response |
+|---|---|
+| `GET /healthz` | `200 {"status":"ok"}` |
+| `GET /v1/discord/install` | `200 {"application_id":"<id>","install_url":"https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=274877975616"}`, or `404 {"error":"discord_not_configured"}` when `DISCORD_APPLICATION_ID` is unset or not a snowflake |
+| any other path | `404 {"error":"not_found"}` |
+| a known path, other method | `405 {"error":"method_not_allowed"}` with `Allow` |
+
+- Every response is `Content-Type: application/json`. Server timeouts are read header 5s, read 10s, write 10s, idle 60s. Cancelling the agent's ctx shuts it down with a 5s deadline, then closes what is left. Boot logs `api: listening` with `addr`.
+- The install permissions (`274877975616`: View Channels, Send Messages, Add Reactions, Read Message History, Send Messages in Threads) live in `api`; it is the only place the link is built.
+- TODO: authenticate web→backend requests (for example a shared-secret header) before serving anything user-scoped. Until then the API serves only non-user data and is reachable only on the internal Docker network, never on a host port or through Traefik.
 
 ## Other Subsystems
 
