@@ -127,9 +127,7 @@ EOF
       steps {
         sh '''
           set -eu
-          # Shared with the other tobee job and external to both compose projects, so
-          # either job may create it and neither job's `down` removes it. The second
-          # inspect covers the other job creating it between our inspect and create.
+          # External and shared by both jobs; the last inspect covers losing a concurrent create.
           docker network inspect tobee-internal >/dev/null 2>&1 \
             || docker network create --driver bridge --internal tobee-internal \
             || docker network inspect tobee-internal >/dev/null
