@@ -53,6 +53,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
 | `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
+| `web/internal/backend/` | Client for the backend API (`TOBEE_API_URL`): Discord install info, 2s timeout, 60s cache, shared in-flight request. |
 | `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `user_features`, `user_discord_channels`, `web_sessions`, `jobs`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
 | `internal/users/` | Shared. User management rules (`Service`), the feature registry (`Features`, `Enabled`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
@@ -140,7 +141,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 ### Go style
 
 - Idiomatic Go, formatted with `gofmt`. CI fails on `gofmt -l` output, `go vet` errors, or a failing test.
-- Comments follow the PWS code-style pass (`whitney-server/pws-prompt-engineering`, `infrastructure/code-cleanliness-pass/code-style-pass.md`): single-line `//` or `#` only, and only for a security assumption, a platform or API workaround, a non-obvious invariant or ordering constraint, or a ticket reference. No narration, no doc comments that repeat the name, no decision-ID citations, no commented-out code. The reasons behind a change go in its commit message; design rationale goes in `.claude/` (DECISIONS, DESIGN).
+- Comments follow the PWS code cleanliness docs ([runyanjake/agents `tasks/code-architecture-review`](https://github.com/runyanjake/agents/tree/main/tasks/code-architecture-review)): single-line `//` or `#` only, and only for a security assumption, a platform or API workaround, a non-obvious invariant or ordering constraint, or a ticket reference. No narration, no doc comments that repeat the name, no decision-ID citations, no commented-out code. The reasons behind a change go in its commit message; design rationale goes in `.claude/` (DECISIONS, DESIGN).
 - Wrap errors at package boundaries: `fmt.Errorf("<context>: %w", err)`.
 - Log with `log/slog` using structured fields. Prefix messages with the subsystem: `"agent: …"`, `"discord: …"`, `"jobs: …"`.
 - Log prefixes for the new layers: `"ingest: …"`, `"taskqueue: …"`, `"mcphost: …"`, `"mcpserver: …"`, `"email: …"`.

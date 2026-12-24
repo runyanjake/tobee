@@ -13,13 +13,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/users"
+	"github.com/runyanjake/tobee/web/internal/backend"
 )
 
 //go:embed templates/*.html assets/*
@@ -41,8 +41,11 @@ type Config struct {
 
 	TrustProxy bool
 
-	// Public application ID, not a secret; empty hides the install link.
-	DiscordApplicationID string
+	Backend Backend
+}
+
+type Backend interface {
+	DiscordInstall(ctx context.Context) (backend.Install, error)
 }
 
 type Server struct {
@@ -338,7 +341,7 @@ func (s *Server) settingsData(r *http.Request, rq request, page string) (map[str
 			data["PendingUntil"] = exp.In(users.Location(u, time.Local))
 		}
 		data["DiscordOn"] = users.Enabled(u, discordFeature)
-		data["InstallURL"] = discordInstallURL(s.cfg.DiscordApplicationID)
+		data["InstallURL"] = s.installURL(r.Context())
 	}
 	return data, nil
 }
@@ -375,16 +378,13 @@ func featureRows(u store.User) []featureRow {
 
 const discordFeature = "discord"
 
-// Least privilege for what the bot calls: View Channels 1024, Send Messages 2048,
-// Add Reactions 64, Read Message History 65536, Send Messages in Threads 274877906944.
-const discordInstallPermissions = "274877975616"
-
-func discordInstallURL(appID string) string {
-	if appID == "" {
+// Any error renders the "ask the operator" fallback; the client has already logged it.
+func (s *Server) installURL(ctx context.Context) string {
+	in, err := s.cfg.Backend.DiscordInstall(ctx)
+	if err != nil {
 		return ""
 	}
-	return "https://discord.com/oauth2/authorize?client_id=" + url.QueryEscape(appID) +
-		"&scope=bot&permissions=" + discordInstallPermissions
+	return in.InstallURL
 }
 
 // The code is shown only in this response: it is stored hashed, and a redirect

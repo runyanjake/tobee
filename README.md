@@ -187,7 +187,7 @@ cp web/.env.example web/.env.web
 docker compose -f web/docker-compose.yml up -d --build     # https://tobee.whitney.rip via Traefik (needs the `traefik` network)
 ```
 
-The web app reads its variables from `web/.env.web` (see `web/.env.example`). One of them belongs to Discord: `DISCORD_APPLICATION_ID` (optional, not a secret) is the bot's public application ID. When it is set, Integrations shows an **Add tobee to a Discord server** link (`https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=274877975616`: View Channels, Send Messages, Add Reactions, Read Message History, Send Messages in Threads). When it is unset, users are told to ask the operator to add tobee to their server. Jenkins passes it through from the job environment.
+The web app reads its variables from `web/.env.web` (see `web/.env.example`). `TOBEE_API_URL` (default `http://tobee-api:8081`) is the backend API it asks for the Discord install link. When the backend returns one, Integrations shows an **Add tobee to a Discord server** link (`https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=274877975616`: View Channels, Send Messages, Add Reactions, Read Message History, Send Messages in Threads). When the backend has no application ID, or is down, slow (2s) or failing, users are told to ask the operator to add tobee to their server and the page still loads. The answer is cached for 60s, so a changed application ID shows within a minute without redeploying the web app.
 
 Users turn features on and off under **Features** (Discord is on by default; Email is "coming soon"), and list the server channels tobee may answer them in under **Integrations**. DMs need no channel.
 
@@ -195,7 +195,7 @@ One-time operator setup for other people's servers, in the Discord Developer Por
 
 1. Turn on **Public Bot** (Bot page), so people other than the owner can install it.
 2. Keep the **Message Content** privileged intent on. Bots in fewer than 100 servers need no verification for it.
-3. Copy the **Application ID** (General Information) into a Jenkins credential **`tobee-discord-application-id`** (Secret text) and redeploy the agent. `server/Jenkinsfile` writes it to the agent's `DISCORD_APPLICATION_ID`, and the backend serves the install link at `GET /v1/discord/install`. Until the web app reads the link from the backend, also set `DISCORD_APPLICATION_ID` for tobee-web (`web/.env.web`, or the web Jenkins job's environment) and redeploy it.
+3. Copy the **Application ID** (General Information) into a Jenkins credential **`tobee-discord-application-id`** (Secret text) and redeploy the agent. `server/Jenkinsfile` writes it to the agent's `DISCORD_APPLICATION_ID`, and the backend serves the install link at `GET /v1/discord/install`. The ID is set on the agent's job only; the web app picks it up from the backend within 60s and needs no redeploy.
 
 Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint → test → render `web/.env.web` → `down` → `up -d --build` → `/healthz` and sign-in page check → Discord notification). It reuses the `discord-pws-builds-channel-webhook` credential. The app is served at https://tobee.whitney.rip by the host's Traefik: the container joins the external `traefik` network and carries the router labels, and publishes no host port.
 

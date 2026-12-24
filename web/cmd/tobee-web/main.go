@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/telemetry"
 	"github.com/runyanjake/tobee/internal/users"
+	"github.com/runyanjake/tobee/web/internal/backend"
 	"github.com/runyanjake/tobee/web/internal/site"
 )
 
@@ -42,7 +44,7 @@ func main() {
 
 		TrustProxy: strings.EqualFold(os.Getenv("WEB_TRUST_PROXY"), "true"),
 
-		DiscordApplicationID: strings.TrimSpace(os.Getenv("DISCORD_APPLICATION_ID")),
+		Backend: backend.New(envOr("TOBEE_API_URL", "http://tobee-api:8081"), &http.Client{}),
 	})
 	if err != nil {
 		fatal("web: init failed", err)

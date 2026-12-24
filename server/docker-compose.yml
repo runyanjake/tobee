@@ -25,6 +25,7 @@ services:
     env_file: .env
     environment:
       - WEB_ADDR=:8080
+      - TOBEE_API_URL=http://tobee-api:8081
     ports:
       - "127.0.0.1:8080:8080"
     networks:
