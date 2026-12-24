@@ -37,11 +37,19 @@ type Config struct {
 	Users authz.Users
 }
 
-const DefaultPoll = 10 * time.Second
+const (
+	DefaultPoll = 10 * time.Second
+	idleLog     = "discord: idle (no users have Discord enabled)"
+)
 
 var ErrIdle = errors.New("discord: not connected (no users have Discord enabled)")
 
-const idleLog = "discord: idle (no users have Discord enabled)"
+// send_message refusals, worded by PWS-115 C6.
+var (
+	errNotLinked        = errors.New("not permitted: link your Discord account first")
+	errFeatureOff       = errors.New("not permitted: Discord is turned off in your settings")
+	errChannelNotListed = errors.New("not permitted: that channel isn't in your Discord settings")
+)
 
 // gateway is the part of the discordgo session Run opens and closes; tests replace it.
 type gateway interface {
@@ -550,10 +558,11 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 				return "", fmt.Errorf("channel_id and text are required")
 			}
 
-			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == strings.TrimSpace(in.ChannelID) {
+			channelID := strings.TrimSpace(in.ChannelID)
+			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == channelID {
 				return "", fmt.Errorf("that is the current conversation; your reply is delivered automatically, so call reply instead")
 			}
-			if err := b.permitSend(ctx, strings.TrimSpace(in.ChannelID)); err != nil {
+			if err := b.permitSend(ctx, channelID); err != nil {
 				return "", err
 			}
 			id, err := b.Send(ctx, event.Address{Connector: Name, Channel: in.ChannelID}, in.Text)
@@ -570,17 +579,17 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 func (b *Bot) permitSend(ctx context.Context, channelID string) error {
 	sc, _ := scope.From(ctx)
 	if b.users == nil || !users.IsUserID(sc.Person) {
-		return errors.New("not permitted: link your Discord account first")
+		return errNotLinked
 	}
 	u, ok := b.users.Current(ctx, sc.Person)
 	if !ok {
-		return errors.New("not permitted: link your Discord account first")
+		return errNotLinked
 	}
 	if !users.Enabled(u, Name) {
-		return errors.New("not permitted: Discord is turned off in your settings")
+		return errFeatureOff
 	}
 	if !slices.Contains(u.DiscordChannels, channelID) {
-		return errors.New("not permitted: that channel isn't in your Discord settings")
+		return errChannelNotListed
 	}
 	return nil
 }

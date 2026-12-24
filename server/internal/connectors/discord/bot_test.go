@@ -456,6 +456,7 @@ func TestSendMessagePermissions(t *testing.T) {
 		{"feature off", "u-off", allowed, "not permitted: Discord is turned off in your settings"},
 		{"unlinked account", "discord:999", allowed, "not permitted: link your Discord account first"},
 		{"unknown user", "u-gone", allowed, "not permitted: link your Discord account first"},
+		{"current conversation", "u-on", "dm", "that is the current conversation"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
