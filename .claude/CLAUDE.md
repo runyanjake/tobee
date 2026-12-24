@@ -141,7 +141,7 @@ docker compose -f server/docker-compose.ollama.yml logs -f tobee
 ### Go style
 
 - Idiomatic Go, formatted with `gofmt`. CI fails on `gofmt -l` output, `go vet` errors, or a failing test.
-- Comments follow the PWS code-style pass (`whitney-server/pws-prompt-engineering`, `infrastructure/code-cleanliness-pass/code-style-pass.md`): single-line `//` or `#` only, and only for a security assumption, a platform or API workaround, a non-obvious invariant or ordering constraint, or a ticket reference. No narration, no doc comments that repeat the name, no decision-ID citations, no commented-out code. The reasons behind a change go in its commit message; design rationale goes in `.claude/` (DECISIONS, DESIGN).
+- Comments follow the PWS code cleanliness docs ([runyanjake/agents `tasks/code-architecture-review`](https://github.com/runyanjake/agents/tree/main/tasks/code-architecture-review)): single-line `//` or `#` only, and only for a security assumption, a platform or API workaround, a non-obvious invariant or ordering constraint, or a ticket reference. No narration, no doc comments that repeat the name, no decision-ID citations, no commented-out code. The reasons behind a change go in its commit message; design rationale goes in `.claude/` (DECISIONS, DESIGN).
 - Wrap errors at package boundaries: `fmt.Errorf("<context>: %w", err)`.
 - Log with `log/slog` using structured fields. Prefix messages with the subsystem: `"agent: …"`, `"discord: …"`, `"jobs: …"`.
 - Log prefixes for the new layers: `"ingest: …"`, `"taskqueue: …"`, `"mcphost: …"`, `"mcpserver: …"`, `"email: …"`.
