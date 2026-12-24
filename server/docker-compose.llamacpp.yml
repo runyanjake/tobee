@@ -9,11 +9,16 @@ services:
       - path: .env.prod
         required: false
     networks:
-      - ai
+      ai:
+      tobee-internal:
+        aliases:
+          - tobee-api
     volumes:
       - /pwspool/software/tobee:/app/data
     restart: unless-stopped
 
 networks:
   ai:
+    external: true
+  tobee-internal:
     external: true

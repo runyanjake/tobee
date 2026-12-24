@@ -3,6 +3,8 @@ name: tobee-web
 networks:
   traefik:
     external: true
+  tobee-internal:
+    external: true
 
 services:
   tobee-web:
@@ -14,6 +16,7 @@ services:
         required: false
     networks:
       - traefik
+      - tobee-internal
     volumes:
       - /pwspool/software/tobee:/app/data
     labels:
