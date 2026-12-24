@@ -2,6 +2,8 @@ package site
 
 import (
 	"context"
+	"errors"
+	"html/template"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -12,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runyanjake/tobee/internal/sandboxfs"
 	"github.com/runyanjake/tobee/internal/store"
 	"github.com/runyanjake/tobee/internal/users"
+	"github.com/runyanjake/tobee/web/internal/backend"
 )
 
 func init() { users.Iterations = 1000 }
@@ -40,6 +44,9 @@ func newSiteWith(t *testing.T, cfg Config) *site {
 	mem, _ := sandboxfs.NewFS(filepath.Join(dir, "memory"), 64*1024)
 	svc := &users.Service{DB: db, Memory: mem, DefaultTimezone: "UTC"}
 	cfg.Users = svc
+	if cfg.Backend == nil {
+		cfg.Backend = fakeBackend{err: backend.ErrNotConfigured}
+	}
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +54,15 @@ func newSiteWith(t *testing.T, cfg Config) *site {
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	return &site{t: t, srv: srv, svc: svc, app: s}
+}
+
+type fakeBackend struct {
+	install backend.Install
+	err     error
+}
+
+func (f fakeBackend) DiscordInstall(context.Context) (backend.Install, error) {
+	return f.install, f.err
 }
 
 func email(name string) string { return name + "@example.com" }
@@ -352,16 +368,16 @@ func TestFeaturesToggle(t *testing.T) {
 }
 
 func TestDiscordInstallSteps(t *testing.T) {
-	const install = `https://discord.com/oauth2/authorize?client_id=1234567890&amp;scope=bot&amp;permissions=274877975616`
+	const install = "https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=274877975616"
 	steps := []string{"Add tobee to a server you manage", "Link your Discord account by DMing tobee the code below",
 		"Add the channels tobee should answer in"}
 
-	s := newSiteWith(t, Config{DiscordApplicationID: "1234567890"})
+	s := newSiteWith(t, Config{Backend: fakeBackend{install: backend.Install{ApplicationID: "123456789012345678", InstallURL: install}}})
 	s.user("jake")
-	_, body := s.signIn("jake").get("/settings/integrations")
-	if !strings.Contains(body, `href="`+install+`"`) || !strings.Contains(body, "Add tobee to a Discord server") ||
-		strings.Contains(body, "Ask the operator") {
-		t.Fatalf("install link missing:\n%s", body)
+	code, body := s.signIn("jake").get("/settings/integrations")
+	if code != http.StatusOK || !strings.Contains(body, `href="`+template.HTMLEscapeString(install)+`"`) ||
+		!strings.Contains(body, "Add tobee to a Discord server") || strings.Contains(body, "Ask the operator") {
+		t.Fatalf("install link missing (%d):\n%s", code, body)
 	}
 	for _, st := range steps {
 		if !strings.Contains(body, st) {
@@ -369,15 +385,50 @@ func TestDiscordInstallSteps(t *testing.T) {
 		}
 	}
 
-	s = newSite(t)
-	s.user("jake")
-	_, body = s.signIn("jake").get("/settings/integrations")
-	if strings.Contains(body, "discord.com/oauth2") || !strings.Contains(body, "Ask the operator to add tobee to your server") {
-		t.Fatalf("without an application ID:\n%s", body)
+	for name, err := range map[string]error{"not configured": backend.ErrNotConfigured, "backend error": errors.New("backend: status 502")} {
+		s = newSiteWith(t, Config{Backend: fakeBackend{err: err}})
+		s.user("jake")
+		code, body = s.signIn("jake").get("/settings/integrations")
+		if code != http.StatusOK || strings.Contains(body, "discord.com/oauth2") || !strings.Contains(body, "Ask the operator to add tobee to your server") {
+			t.Fatalf("%s (%d):\n%s", name, code, body)
+		}
+		for _, st := range steps {
+			if !strings.Contains(body, st) {
+				t.Fatalf("step %q missing (%s):\n%s", st, name, body)
+			}
+		}
 	}
-	for _, st := range steps {
-		if !strings.Contains(body, st) {
-			t.Fatalf("step %q missing without an application ID:\n%s", st, body)
+}
+
+// Deploy independence: the page renders while the agent is down, failing or slow.
+func TestIntegrationsRendersWhenBackendFails(t *testing.T) {
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
+	}))
+	defer failing.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+
+	for name, base := range map[string]string{"5xx": failing.URL, "unreachable": down.URL, "slow": slow.URL} {
+		s := newSiteWith(t, Config{Backend: backend.New(base, nil)})
+		s.user("jake")
+		b := s.signIn("jake")
+		start := time.Now()
+		code, body := b.get("/settings/integrations")
+		if code != http.StatusOK || !strings.Contains(body, "Ask the operator to add tobee to your server") {
+			t.Fatalf("%s (%d):\n%s", name, code, body)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Fatalf("%s: page took %s", name, d)
 		}
 	}
 }

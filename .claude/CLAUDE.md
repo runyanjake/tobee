@@ -53,6 +53,7 @@ One Go module at the root. Both services use the same shape, `cmd/<binary>/` for
 | `web/` | The settings web app, its own service (D-062), laid out like `server/`: `Dockerfile`, `docker-compose.yml`, `Jenkinsfile`, `.env.example`. |
 | `web/cmd/tobee-web/` | `main.go`: env parsing and wiring only. |
 | `web/internal/site/` | HTTP handlers, sign-in and CSRF, `templates/`, `assets/` (CSS). |
+| `web/internal/backend/` | Client for the backend API (`TOBEE_API_URL`): Discord install info, 2s timeout, 60s cache, shared in-flight request. |
 | `internal/store/` | Shared. SQLite: `users`, `user_integrations`, `link_codes`, `user_features`, `user_discord_channels`, `web_sessions`, `jobs`, migrations. `For(userID)` per-user handle, `Admin()` cross-user (D-052). |
 | `internal/users/` | Shared. User management rules (`Service`), the feature registry (`Features`, `Enabled`), account resolution and the versioned settings cache (`Directory`, D-061), passwords. |
 | `internal/sandboxfs/` | Shared. Path-sandboxed filesystem backing memory and workspace areas. |
