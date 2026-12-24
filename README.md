@@ -107,6 +107,7 @@ Read from `.env` (dev) or `.env.prod` (prod compose). `server/.env.example` has 
 | `SESSION_IDLE_TIMEOUT` | no | `10m` | Inactivity before a conversation is saved to memory and a new one starts. |
 | `DISCORD_TOKEN` | one connector | — | Enables the Discord connector. |
 | `DISCORD_ALLOWED_USERS` | no | *(all)* | Comma-separated user IDs to accept. |
+| `DISCORD_POLL_INTERVAL` | no | `10s` | How often to recheck whether anyone wants the gateway. It stays closed until an active user has the Discord feature on with a linked account or a pending link code, and closes again when none does. |
 | `EMAIL_IMAP_ADDR` | one connector | — | Enables the email connector (`host:993` for TLS). |
 | `EMAIL_SMTP_ADDR`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM` | with email | — | Mailbox credentials and sender address. |
 | `EMAIL_ALLOWED` | with email | — | Comma-separated addresses tobee reads from and may send to. |

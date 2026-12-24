@@ -71,7 +71,7 @@ flowchart LR
 | `mcphost.ResourceSource` | `server/internal/mcphost` | Ingest source over `resources/subscribe`. Each update is read and emitted as a `notification` event. |
 | `mcpserver.Server` | `server/internal/mcpserver` | Builder for built-in servers. Re-attaches scope from `_meta`, turns handler errors into error results, recovers panics, and carries tobee metadata (`tobee/verbatim`, `tobee/await`). |
 | Built-in servers | `server/internal/servers/{memory,workspace,schedule,status,user,resources,system}` | `memory_*`, `workspace_*`, `reminders_*`, `status_*`, `user_ask`, `resources_*`; `system` serves the pinned prompt resources. |
-| Discord connector | `server/internal/connectors/discord` | Gateway source (addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message`, `discord` Reporter. |
+| Discord connector | `server/internal/connectors/discord` | Gateway source (provisioning gate, addressed-message filter, mention rewriting), `Send` / `Edit` / `React` channel with 2000-character splitting, `discord_send_message` (checked against the caller's settings), `discord` Reporter (`idle` / connected). |
 | Email connector | `server/internal/connectors/email` | IMAP poller source (allowlisted senders, unseen only, ≤20 per poll, quoted history stripped), SMTP channel with `In-Reply-To` threading, `email_send`, `email` Reporter. |
 | `JobManager` | `server/internal/scheduler` | Model-created jobs as an ingest source: robfig cron for recurring, `time.AfterFunc` for one-shots, the `jobs` table keyed by user, `schedules` Reporter scoped to the asking user. |
 | `delivery.Router` | `server/internal/delivery` | Connector name → `Channel`; optional `Editor` and `Reactor` interfaces. |
@@ -95,7 +95,7 @@ flowchart LR
 7. Connect external servers from `MCP_SERVER_*`. A failure is logged and skipped. Register a `ResourceSource` for each server with subscriptions.
 8. Load the system prompt fragments and state templates. If any are missing, log `prompts: MISSING` at ERROR and keep running.
 9. Build the strategy named by `AGENT_STRATEGY` and the runtime.
-10. Start the engine and the runtime. Log `tobee is running`. A source that fails to start is retried in the background; CI also waits for `discord: connected`.
+10. Start the engine and the runtime. Log `tobee is running`. A source that fails to start is retried in the background; CI also waits for `discord: connected` or, with no users wanting Discord, `discord: idle (no users have Discord enabled)`.
 
 ## Ingest and Tasks
 
@@ -116,6 +116,8 @@ flowchart LR
 | `schedule` | `timer` | the job creator | the creating channel | Always |
 | `mcp_<server>` | `notification` | none | `_REPLY_TO` | Server must be `_TRUSTED` |
 
+- **Discord provisioning gate** (PWS-120). The gateway is held open only while someone wants it: `Config.Wanted` (`Admin.DiscordWanted`: an active user with `discord` on and a linked account or unexpired link code) is checked at start and every `DISCORD_POLL_INTERVAL` (`10s`). Wanted opens the gateway and logs `discord: connected`; not wanted closes it and logs `discord: idle (no users have Discord enabled)`, once per transition. A failed check logs a warning and keeps the current state. Neither transition returns from `Run`, so the engine never restarts the source for it; only a failed `Open` does. While idle, `Send` / `Edit` / `React` return `discord: not connected (no users have Discord enabled)`.
+- **`discord_send_message` enforcement** (PWS-115 C6). After refusing the current conversation, the tool looks up `scope.Person` in the user directory: no linked user → `not permitted: link your Discord account first`; feature off → `not permitted: Discord is turned off in your settings`; `channel_id` not in the user's channels → `not permitted: that channel isn't in your Discord settings`.
 - **Discord addressing** (D-032). Drops messages from bots and from itself, and answers a link code before anything else. A server message carries `Rooms` (its channel, plus the parent for a thread) for the admission channel check; a DM carries none. A message is then addressed if any rule matches, checked in this order:
 
   | Rule | `addressed_by` | Test |
@@ -184,7 +186,7 @@ flowchart LR
 | `user` | `ask` | Parks the task (D-018). Needs a user in scope. |
 | `resources` | `list`, `read` | The one read path for every server's resources, routed by the host (D-024). |
 | `system` | none; pinned resources `system://prompt/<file>` | `server/prompts/system/*.md`, read fresh each turn (D-024). |
-| `discord` | `send_message` | Any channel ID. Not for replying to the current conversation. |
+| `discord` | `send_message` | Only a channel in the caller's Discord channel list, with the Discord feature on and the account linked; refused otherwise. Not for replying to the current conversation. |
 | `email` | `send` | Allowlisted recipients only, enforced in code. |
 
 ### Trust (D-020)

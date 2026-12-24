@@ -161,10 +161,12 @@ EOF
           tcid="$(docker compose -f "$COMPOSE_FILE" ps -q tobee)"
           [ -n "$tcid" ] || { echo "tobee container not found" >&2; exit 1; }
 
+          # The Discord gateway opens only when some user wants it (PWS-120). Either
+          # line proves the bot read the user DB and settled; a failed check logs neither.
           deadline=$(( $(date +%s) + 60 ))
           while :; do
             logs="$(docker logs "$tcid" 2>&1)"
-            if echo "$logs" | grep -q "tobee is running" && echo "$logs" | grep -q "discord: connected"; then
+            if echo "$logs" | grep -q "tobee is running" && echo "$logs" | grep -Eq "discord: (connected|idle \(no users have Discord enabled\))"; then
               echo "tobee booted"; break
             fi
             st="$(docker inspect -f '{{.State.Status}}' "$tcid")"

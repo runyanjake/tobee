@@ -3,18 +3,23 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/runyanjake/tobee/internal/authz"
 	"github.com/runyanjake/tobee/internal/event"
 	"github.com/runyanjake/tobee/internal/scope"
+	"github.com/runyanjake/tobee/internal/users"
 	"github.com/runyanjake/tobee/server/internal/ingest"
 	"github.com/runyanjake/tobee/server/internal/linking"
 	"github.com/runyanjake/tobee/server/internal/mcpserver"
@@ -24,10 +29,42 @@ const Name = "discord"
 
 type Config struct {
 	Token string
+	// Wanted reports whether anyone needs the gateway (PWS-115 C6). Nil means always.
+	Wanted func(ctx context.Context) (bool, error)
+	// Poll is how often Wanted is rechecked; zero means DefaultPoll.
+	Poll time.Duration
+	// Users resolves the caller of send_message; nil refuses every send_message.
+	Users authz.Users
+}
+
+const (
+	DefaultPoll = 10 * time.Second
+	idleLog     = "discord: idle (no users have Discord enabled)"
+)
+
+var ErrIdle = errors.New("discord: not connected (no users have Discord enabled)")
+
+// send_message refusals, worded by PWS-115 C6.
+var (
+	errNotLinked        = errors.New("not permitted: link your Discord account first")
+	errFeatureOff       = errors.New("not permitted: Discord is turned off in your settings")
+	errChannelNotListed = errors.New("not permitted: that channel isn't in your Discord settings")
+)
+
+// gateway is the part of the discordgo session Run opens and closes; tests replace it.
+type gateway interface {
+	Open() error
+	Close() error
 }
 
 type Bot struct {
 	session *discordgo.Session
+	gateway gateway
+	wanted  func(ctx context.Context) (bool, error)
+	poll    time.Duration
+	users   authz.Users
+	online  atomic.Bool
+	idle    atomic.Bool
 
 	emitMu sync.RWMutex
 	emit   ingest.Emit
@@ -78,8 +115,16 @@ func New(cfg Config) (*Bot, error) {
 
 	session.Identify.Intents = discordgo.IntentsAllWithoutPrivileged | discordgo.IntentMessageContent
 
+	poll := cfg.Poll
+	if poll <= 0 {
+		poll = DefaultPoll
+	}
 	b := &Bot{
 		session: session,
+		gateway: session,
+		wanted:  cfg.Wanted,
+		poll:    poll,
+		users:   cfg.Users,
 		names:   make(map[string]string),
 		roles:   make(map[string]map[string]bool),
 		chans:   make(map[string]channelInfo),
@@ -95,28 +140,83 @@ func (b *Bot) Name() string { return Name }
 // Call before Run.
 func (b *Bot) SetLinker(l linking.Linker) { b.link = l }
 
+// Run holds the gateway open only while Wanted is true, rechecking every Poll.
+// Going idle or connected never returns, so the engine doesn't restart the source.
 func (b *Bot) Run(ctx context.Context, emit ingest.Emit) error {
-	if err := b.session.Open(); err != nil {
-		return fmt.Errorf("discord: open gateway: %w", err)
-	}
 	b.emitMu.Lock()
 	b.emit = emit
 	b.emitMu.Unlock()
-	slog.Info("discord: connected")
+	defer func() {
+		b.idle.Store(false)
+		b.emitMu.Lock()
+		b.emit = nil
+		b.emitMu.Unlock()
+	}()
 
-	<-ctx.Done()
+	tick := time.NewTicker(b.poll)
+	defer tick.Stop()
+	for {
+		if want, ok := b.checkWanted(ctx); ok {
+			if err := b.apply(want); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			if b.online.Load() {
+				b.disconnect()
+				slog.Info("discord: disconnected")
+			}
+			return nil
+		case <-tick.C:
+		}
+	}
+}
 
-	b.emitMu.Lock()
-	b.emit = nil
-	b.emitMu.Unlock()
+// apply moves the gateway to the wanted state, logging only on a transition.
+func (b *Bot) apply(want bool) error {
+	switch {
+	case want && !b.online.Load():
+		if err := b.gateway.Open(); err != nil {
+			return fmt.Errorf("discord: open gateway: %w", err)
+		}
+		b.online.Store(true)
+		b.idle.Store(false)
+		slog.Info("discord: connected")
+	case !want && !b.idle.Load():
+		if b.online.Load() {
+			b.disconnect()
+		}
+		b.idle.Store(true)
+		slog.Info(idleLog)
+	}
+	return nil
+}
+
+// A failed check reports !ok so the caller keeps the current state rather than flapping the gateway.
+func (b *Bot) checkWanted(ctx context.Context) (want, ok bool) {
+	if b.wanted == nil {
+		return true, true
+	}
+	want, err := b.wanted(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("discord: wanted check failed; keeping current state",
+				"connected", b.online.Load(), "err", err)
+		}
+		return false, false
+	}
+	return want, true
+}
+
+func (b *Bot) disconnect() {
+	b.online.Store(false)
 	b.statsMu.Lock()
 	b.connect = time.Time{}
 	b.statsMu.Unlock()
-	if err := b.session.Close(); err != nil {
+	if err := b.gateway.Close(); err != nil {
 		slog.Warn("discord: close failed", "err", err)
 	}
-	slog.Info("discord: disconnected")
-	return nil
 }
 
 func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
@@ -368,6 +468,9 @@ func (b *Bot) forgetChannel(channelID string) {
 }
 
 func (b *Bot) Send(_ context.Context, to event.Address, text string) (string, error) {
+	if !b.online.Load() {
+		return "", ErrIdle
+	}
 	text = b.rewriteOutboundMentions(text)
 	chunks := splitMessage(text)
 	var lastID string
@@ -389,6 +492,9 @@ func (b *Bot) Send(_ context.Context, to event.Address, text string) (string, er
 }
 
 func (b *Bot) Edit(_ context.Context, to event.Address, messageID, text string) error {
+	if !b.online.Load() {
+		return ErrIdle
+	}
 	text = b.rewriteOutboundMentions(text)
 	slog.Debug("discord: message edited",
 		"channel", to.Channel, "message_id", messageID,
@@ -409,6 +515,9 @@ func (b *Bot) Mention(userID string) string {
 func (b *Bot) React(_ context.Context, to event.Address, messageID, emoji string, add bool) error {
 	if messageID == "" {
 		return nil
+	}
+	if !b.online.Load() {
+		return ErrIdle
 	}
 	if add {
 		if err := b.session.MessageReactionAdd(to.Channel, messageID, emoji); err != nil {
@@ -449,8 +558,12 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 				return "", fmt.Errorf("channel_id and text are required")
 			}
 
-			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == strings.TrimSpace(in.ChannelID) {
+			channelID := strings.TrimSpace(in.ChannelID)
+			if sc, ok := scope.From(ctx); ok && sc.Connector == Name && sc.Channel == channelID {
 				return "", fmt.Errorf("that is the current conversation; your reply is delivered automatically, so call reply instead")
+			}
+			if err := b.permitSend(ctx, channelID); err != nil {
+				return "", err
 			}
 			id, err := b.Send(ctx, event.Address{Connector: Name, Channel: in.ChannelID}, in.Text)
 			if err != nil {
@@ -460,6 +573,25 @@ func (b *Bot) Server(instructions string) *mcpserver.Server {
 		},
 	})
 	return srv
+}
+
+// permitSend enforces the caller's Discord settings on send_message (PWS-115 C6).
+func (b *Bot) permitSend(ctx context.Context, channelID string) error {
+	sc, _ := scope.From(ctx)
+	if b.users == nil || !users.IsUserID(sc.Person) {
+		return errNotLinked
+	}
+	u, ok := b.users.Current(ctx, sc.Person)
+	if !ok {
+		return errNotLinked
+	}
+	if !users.Enabled(u, Name) {
+		return errFeatureOff
+	}
+	if !slices.Contains(u.DiscordChannels, channelID) {
+		return errChannelNotListed
+	}
+	return nil
 }
 
 func (b *Bot) recordRx(ch string) {
