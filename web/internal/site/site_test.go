@@ -625,3 +625,48 @@ func TestSignUpLandsOnUserSettings(t *testing.T) {
 		t.Fatalf("after sign-up: %d %q", code, loc)
 	}
 }
+
+func TestLocaleDropdown(t *testing.T) {
+	s := newSite(t)
+	me := s.user("jake")
+	b := s.signIn("jake")
+	_, body := b.get("/settings/user")
+	if !strings.Contains(body, `<select name="locale"`) || !strings.Contains(body, `<option value="en-US" selected>English (United States)</option>`) {
+		t.Fatalf("no locale select with en-US selected:\n%s", body)
+	}
+	if strings.Contains(body, "(current)") {
+		t.Fatalf("listed locale shown as extra option:\n%s", body)
+	}
+
+	code, body := b.post("/settings/user", url.Values{"version": {"1"}, "first_name": {"Jake"}, "timezone": {"UTC"}, "locale": {"xx-YY"}})
+	if code != http.StatusBadRequest || !strings.Contains(body, "Pick a locale from the list.") {
+		t.Fatalf("forged locale: %d\n%s", code, body)
+	}
+	if code, body = b.post("/settings/user", url.Values{"version": {"1"}, "first_name": {"Jake"}, "timezone": {"UTC"}, "locale": {"fr-CA"}}); code != http.StatusOK {
+		t.Fatalf("listed locale: %d\n%s", code, body)
+	}
+	if !strings.Contains(body, `<option value="fr-CA" selected>French (Canada)</option>`) {
+		t.Fatalf("saved locale not selected:\n%s", body)
+	}
+
+	ctx := context.Background()
+	u, err := s.svc.DB.For(me.ID).Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := u.Settings
+	set.Locale = "en-ZZ"
+	if _, err := s.svc.DB.For(me.ID).UpdateSettings(ctx, u.Version, set); err != nil {
+		t.Fatal(err)
+	}
+	_, body = b.get("/settings/user")
+	if !strings.Contains(body, `<option value="en-ZZ" selected>en-ZZ (current)</option>`) {
+		t.Fatalf("unlisted stored locale not offered:\n%s", body)
+	}
+	if code, _ = b.post("/settings/user", url.Values{"version": {"3"}, "first_name": {"Jacob"}, "timezone": {"UTC"}, "locale": {"en-ZZ"}}); code != http.StatusOK {
+		t.Fatalf("save with unlisted stored locale: %d", code)
+	}
+	if got, err := s.svc.DB.For(me.ID).Get(ctx); err != nil || got.FirstName != "Jacob" || got.Locale != "en-ZZ" {
+		t.Fatalf("stored: %+v, %v", got, err)
+	}
+}

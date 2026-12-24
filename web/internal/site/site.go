@@ -301,7 +301,10 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request
 		return
 	}
 	if form != nil {
-		data["User"].(*store.User).Settings = *form
+		// Only the user page re-renders a rejected form.
+		u := data["User"].(*store.User)
+		data["Locales"] = localeOptions(u.Locale, form.Locale)
+		u.Settings = *form
 	}
 	data["Error"] = msg
 	s.render(w, code, page, data)
@@ -320,6 +323,8 @@ func (s *Server) settingsData(r *http.Request, rq request, page string) (map[str
 	}
 	data["User"] = &u
 	switch page {
+	case pageUser:
+		data["Locales"] = localeOptions(u.Locale, u.Locale)
 	case pageFeatures:
 		data["Features"] = featureRows(u)
 	case pageIntegrations:
@@ -336,6 +341,23 @@ func (s *Server) settingsData(r *http.Request, rq request, page string) (map[str
 		data["InstallURL"] = discordInstallURL(s.cfg.DiscordApplicationID)
 	}
 	return data, nil
+}
+
+type localeOption struct {
+	Tag, Name string
+	Selected  bool
+}
+
+// A stored locale missing from the list stays an option, so saving other fields keeps it.
+func localeOptions(stored, selected string) []localeOption {
+	opts := make([]localeOption, 0, len(users.Locales)+1)
+	if stored != "" && !users.IsLocale(stored) {
+		opts = append(opts, localeOption{stored, stored + " (current)", stored == selected})
+	}
+	for _, l := range users.Locales {
+		opts = append(opts, localeOption{l.Tag, l.Name, l.Tag == selected})
+	}
+	return opts
 }
 
 type featureRow struct {

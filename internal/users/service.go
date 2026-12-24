@@ -116,7 +116,16 @@ func (s *Service) Update(ctx context.Context, userID string, version int64, set 
 	if err := validate(set); err != nil {
 		return store.User{}, err
 	}
-	u, err := s.DB.For(userID).UpdateSettings(ctx, version, set)
+	h := s.DB.For(userID)
+	cur, err := h.Get(ctx)
+	if err != nil {
+		return store.User{}, err
+	}
+	// A locale stored before the list existed stays valid until the user changes it.
+	if set.Locale != cur.Locale && !IsLocale(set.Locale) {
+		return store.User{}, errUnlistedLocale
+	}
+	u, err := h.UpdateSettings(ctx, version, set)
 	if err != nil {
 		return store.User{}, err
 	}
@@ -304,5 +313,7 @@ func validate(set store.Settings) error {
 	}
 	return nil
 }
+
+var errUnlistedLocale = errors.New("pick a locale from the list")
 
 var localeRe = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
