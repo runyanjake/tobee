@@ -201,11 +201,11 @@ Jenkins: create a second job with Script Path `web/Jenkinsfile` (lint â†’ test â
 
 #### The internal network
 
-The web app reaches the agent's API (`API_ADDR`, `:8081`) at `http://tobee-api:8081` over **`tobee-internal`**, a Docker bridge network created with `--internal` (no egress, no host ports). Prod compose files declare it `external: true`, and **both** Jenkins jobs create it if it is missing right before `compose up`, so either job can deploy first; no `compose down` removes it. To deploy by hand, create it once:
+The web app reaches the agent's API (`API_ADDR`, `:8081`) at `http://tobee-api:8081` over **`tobee`**, a Docker bridge network created with `--internal` (no egress, no host ports). Prod compose files declare it `external: true`, and **both** Jenkins jobs create it if it is missing right before `compose up`, so either job can deploy first; no `compose down` removes it. To deploy by hand, create it once:
 
 ```bash
-docker network inspect tobee-internal >/dev/null 2>&1 || docker network create --driver bridge --internal tobee-internal
-docker network inspect tobee-internal --format '{{range .Containers}}{{.Name}} {{end}}'   # tobee-tobee-1 and tobee-web-tobee-web-1
+docker network inspect tobee >/dev/null 2>&1 || docker network create --driver bridge --internal tobee
+docker network inspect tobee --format '{{range .Containers}}{{.Name}} {{end}}'   # tobee-tobee-1 and tobee-web-tobee-web-1
 docker exec tobee-web-tobee-web-1 wget -qO- -T 3 http://tobee-api:8081/healthz          # {"status":"ok"}
 ```
 

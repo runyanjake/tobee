@@ -128,9 +128,9 @@ EOF
         sh '''
           set -eu
           # External and shared by both jobs; the last inspect covers losing a concurrent create.
-          docker network inspect tobee-internal >/dev/null 2>&1 \
-            || docker network create --driver bridge --internal tobee-internal \
-            || docker network inspect tobee-internal >/dev/null
+          docker network inspect tobee >/dev/null 2>&1 \
+            || docker network create --driver bridge --internal tobee \
+            || docker network inspect tobee >/dev/null
           docker compose -f "$COMPOSE_FILE" up -d --build
         '''
       }

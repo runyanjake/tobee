@@ -33,7 +33,7 @@ func discordInstallURL(appID string) string {
 
 // TODO: authenticate web→backend requests (for example a shared-secret header)
 // before serving anything user-scoped. Until then the API is reachable only on
-// tobee-internal and serves only non-user data.
+// the internal Docker network tobee and serves only non-user data.
 func (s *Server) discordInstall(w http.ResponseWriter, r *http.Request) {
 	if s.appID == "" {
 		writeError(w, http.StatusNotFound, "discord_not_configured")

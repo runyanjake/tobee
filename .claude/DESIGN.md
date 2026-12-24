@@ -449,7 +449,7 @@ data/
 
 ### Deployment and networking
 
-The agent and the web app are separate compose projects (`tobee`, `tobee-web`) and separate Jenkins jobs. They share one Docker bridge network, **`tobee-internal`**, created with `--internal`: it gives no egress and publishes no host ports, so the API is reachable only from containers on it.
+The agent and the web app are separate compose projects (`tobee`, `tobee-web`) and separate Jenkins jobs. They share one Docker bridge network, **`tobee`**, created with `--internal`: it gives no egress and publishes no host ports, so the API is reachable only from containers on it.
 
 ```mermaid
 flowchart LR
@@ -468,15 +468,15 @@ flowchart LR
     ext[["Discord · IMAP/SMTP"]]
     internet -->|tobee.whitney.rip| traefik
     traefik -->|network traefik| web
-    web -->|"network tobee-internal (internal)<br/>http://tobee-api:8081"| agent
+    web -->|"network tobee (internal)<br/>http://tobee-api:8081"| agent
     agent -->|network default| ollama
     agent -->|network ai| llm
     agent -->|default or ai| ext
 ```
 
-- **Prod.** `tobee-internal` is `external: true` in `server/docker-compose.ollama.yml`, `server/docker-compose.llamacpp.yml` and `web/docker-compose.yml`. Both Jenkinsfiles create it if it is missing just before `compose up` (`docker network inspect … || docker network create --driver bridge --internal tobee-internal`). Being external, no `compose down` removes it, and a rerun reuses it.
+- **Prod.** `tobee` is `external: true` in `server/docker-compose.ollama.yml`, `server/docker-compose.llamacpp.yml` and `web/docker-compose.yml`. Both Jenkinsfiles create it if it is missing just before `compose up` (`docker network inspect … || docker network create --driver bridge --internal tobee`). Being external, no `compose down` removes it, and a rerun reuses it.
 - **Dev.** `server/docker-compose.yml` declares it as a project network with `internal: true`, and both services join it next to `default`, which keeps the host port and LM Studio reachable.
-- **Membership.** `tobee` joins with the alias **`tobee-api`** and keeps its outbound network: `default` (ollama) or `ai` (llamacpp). Its LLM, Discord and IMAP/SMTP traffic goes over that network, since `tobee-internal` has no egress. `tobee-web` joins next to `traefik`; `traefik.docker.network=traefik` keeps Traefik from routing over `tobee-internal`.
+- **Membership.** `tobee` joins with the alias **`tobee-api`** and keeps its outbound network: `default` (ollama) or `ai` (llamacpp). Its LLM, Discord and IMAP/SMTP traffic goes over that network, since the `tobee` network has no egress. `tobee-web` joins next to `traefik`; `traefik.docker.network=traefik` keeps Traefik from routing over the `tobee` network.
 - **Rules.** Address the API by the `tobee-api` alias, never by IP. The API port is never under `ports:` and never has Traefik labels. Neither job needs the other deployed: the web job's check of `http://tobee-api:8081/healthz` only warns.
 
 ## Other Subsystems

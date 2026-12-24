@@ -10,7 +10,7 @@ services:
         required: false
     networks:
       ai:
-      tobee-internal:
+      tobee:
         aliases:
           - tobee-api
     volumes:
@@ -20,5 +20,5 @@ services:
 networks:
   ai:
     external: true
-  tobee-internal:
+  tobee:
     external: true
