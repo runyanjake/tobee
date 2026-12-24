@@ -301,10 +301,9 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, rq request
 		return
 	}
 	if form != nil {
+		// Only the user page re-renders a rejected form.
 		u := data["User"].(*store.User)
-		if page == pageUser {
-			data["Locales"] = localeOptions(u.Locale, form.Locale)
-		}
+		data["Locales"] = localeOptions(u.Locale, form.Locale)
 		u.Settings = *form
 	}
 	data["Error"] = msg
@@ -352,7 +351,7 @@ type localeOption struct {
 // A stored locale missing from the list stays an option, so saving other fields keeps it.
 func localeOptions(stored, selected string) []localeOption {
 	opts := make([]localeOption, 0, len(users.Locales)+1)
-	if !users.IsLocale(stored) && stored != "" {
+	if stored != "" && !users.IsLocale(stored) {
 		opts = append(opts, localeOption{stored, stored + " (current)", stored == selected})
 	}
 	for _, l := range users.Locales {

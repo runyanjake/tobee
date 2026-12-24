@@ -650,7 +650,10 @@ func TestLocaleDropdown(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	u, _ := s.svc.DB.For(me.ID).Get(ctx)
+	u, err := s.svc.DB.For(me.ID).Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	set := u.Settings
 	set.Locale = "en-ZZ"
 	if _, err := s.svc.DB.For(me.ID).UpdateSettings(ctx, u.Version, set); err != nil {
@@ -663,7 +666,7 @@ func TestLocaleDropdown(t *testing.T) {
 	if code, _ = b.post("/settings/user", url.Values{"version": {"3"}, "first_name": {"Jacob"}, "timezone": {"UTC"}, "locale": {"en-ZZ"}}); code != http.StatusOK {
 		t.Fatalf("save with unlisted stored locale: %d", code)
 	}
-	if got, _ := s.svc.DB.For(me.ID).Get(ctx); got.FirstName != "Jacob" || got.Locale != "en-ZZ" {
-		t.Fatalf("stored: %+v", got)
+	if got, err := s.svc.DB.For(me.ID).Get(ctx); err != nil || got.FirstName != "Jacob" || got.Locale != "en-ZZ" {
+		t.Fatalf("stored: %+v, %v", got, err)
 	}
 }
