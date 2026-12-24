@@ -50,7 +50,7 @@ services:
         condition: service_completed_successfully
     networks:
       default:
-      tobee-internal:
+      tobee:
         aliases:
           - tobee-api
     volumes:
@@ -61,5 +61,5 @@ volumes:
   ollama-models:
 
 networks:
-  tobee-internal:
+  tobee:
     external: true
